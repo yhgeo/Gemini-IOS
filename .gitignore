@@ -12,3 +12,6 @@ dist/
 
 # 工作区内部数据
 .workbuddy-ai/
+
+# Python
+__pycache__/
