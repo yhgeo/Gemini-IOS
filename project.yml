@@ -20,8 +20,8 @@ targets:
       path: Support/GeminiWeb-Info.plist
       properties:
         CFBundleDisplayName: Gemini Web
-        CFBundleShortVersionString: "1.1.0"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "1.1.1"
+        CFBundleVersion: "3"
         UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait

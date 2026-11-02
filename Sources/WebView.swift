@@ -23,9 +23,15 @@ struct GeminiWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true   // 侧滑返回
-        webView.backgroundColor = .systemBackground
+        // 启动时先按系统深/浅色预估 Gemini 的底色，消除冷启动时的黑边闪烁；
+        // 页面加载完成后再由 syncBackground 校准为真实颜色
+        let initial = Self.geminiBackground(
+            dark: webView.traitCollection.userInterfaceStyle == .dark
+        )
+        webView.backgroundColor = initial
+        Self.keyWindow()?.backgroundColor = initial
         if #available(iOS 15.0, *) {
-            webView.underPageBackgroundColor = .systemBackground
+            webView.underPageBackgroundColor = initial
         }
         // UA 标识（见 Tweaks.userAgentMode），避免被引导跳转官方 App
         if let ua = Tweaks.userAgent {
@@ -62,11 +68,19 @@ struct GeminiWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             webView.scrollView.refreshControl?.endRefreshing()
+            // Gemini 是单页应用，背景色在加载完成后才异步绘制，
+            // 因此除立即同步外再做两次延时重试
             syncBackground(with: webView)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak webView] in
+                webView.map(syncBackground)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak webView] in
+                webView.map(syncBackground)
+            }
         }
 
-        /// 读取网页实际背景色，同步到 WebView 的安全区/未覆盖区域底色，
-        /// 让全屏铺满后上下安全区与页面颜色无缝衔接（消除黑边）
+        /// 读取网页实际背景色，同步到 WebView 与系统窗口的
+        /// 安全区/未覆盖区域底色，使颜色无缝衔接（消除黑边）
         private func syncBackground(with webView: WKWebView) {
             let js = """
             (function() {
@@ -80,10 +94,23 @@ struct GeminiWebView: UIViewRepresentable {
                       let css = result as? String,
                       let color = Self.color(fromCSSColor: css) else { return }
                 webView.backgroundColor = color
+                Self.keyWindow()?.backgroundColor = color
                 if #available(iOS 15.0, *) {
                     webView.underPageBackgroundColor = color
                 }
             }
+        }
+
+        /// Gemini 默认底色：深色 #131314，浅色纯白
+        private static func geminiBackground(dark: Bool) -> UIColor {
+            dark
+                ? UIColor(red: 19 / 255.0, green: 19 / 255.0, blue: 20 / 255.0, alpha: 1)
+                : .white
+        }
+
+        private static func keyWindow() -> UIWindow? {
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            return scenes.flatMap(\.windows).first { $0.isKeyWindow }
         }
 
         /// 解析 "rgb(r, g, b)" / "rgba(r, g, b, a)"
