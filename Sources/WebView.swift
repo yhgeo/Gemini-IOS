@@ -102,13 +102,13 @@ struct GeminiWebView: UIViewRepresentable {
         }
 
         /// Gemini 默认底色：深色 #131314，浅色纯白
-        private static func geminiBackground(dark: Bool) -> UIColor {
+        static func geminiBackground(dark: Bool) -> UIColor {
             dark
                 ? UIColor(red: 19 / 255.0, green: 19 / 255.0, blue: 20 / 255.0, alpha: 1)
                 : .white
         }
 
-        private static func keyWindow() -> UIWindow? {
+        static func keyWindow() -> UIWindow? {
             let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             return scenes.flatMap(\.windows).first { $0.isKeyWindow }
         }
