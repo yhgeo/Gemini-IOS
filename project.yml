@@ -1,0 +1,54 @@
+name: GeminiWeb
+options:
+  bundleIdPrefix: io.github.geminiweb
+  createIntermediateGroups: true
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    ENABLE_BITCODE: "NO"
+    ARCHS: arm64
+
+targets:
+  GeminiWeb:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+    info:
+      path: Support/GeminiWeb-Info.plist
+      properties:
+        CFBundleDisplayName: Gemini
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSCameraUsageDescription: "用于 Gemini 的拍照识别功能"
+        NSMicrophoneUsageDescription: "用于 Gemini 的语音输入功能"
+        NSPhotoLibraryUsageDescription: "用于选择图片发送给 Gemini"
+        NSPhotoLibraryAddUsageDescription: "用于保存 Gemini 生成的图片"
+        ITSAppUsesNonExemptEncryption: false
+    settings:
+      base:
+        IPHONEOS_DEPLOYMENT_TARGET: "14.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.geminiweb.app
+        MARKETING_VERSION: "1.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        # 巨魔安装不需要开发者证书，直接构建未签名包
+        CODE_SIGNING_ALLOWED: "NO"
+        CODE_SIGNING_REQUIRED: "NO"
+        CODE_SIGN_IDENTITY: ""
+
+schemes:
+  GeminiWeb:
+    build:
+      targets:
+        GeminiWeb: all
+    run:
+      config: Debug
+    archive:
+      config: Release

@@ -1,0 +1,154 @@
+import SwiftUI
+import WebKit
+
+struct GeminiWebView: UIViewRepresentable {
+    static let homeURL = URL(string: "https://gemini.google.com/app")!
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeUIView(context: Context) -> WKWebView {
+        let config = WKWebViewConfiguration()
+        // 登录态（Google 账号 Cookie）持久保存
+        config.websiteDataStore = .default()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+
+        // 注入自定义 CSS/JS（见 Tweaks.swift，可自行修改）
+        let script = WKUserScript(
+            source: Tweaks.userScriptSource,
+            injectionTime: .atDocumentEnd,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(script)
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.allowsBackForwardNavigationGestures = true   // 侧滑返回
+        webView.backgroundColor = .systemBackground
+        if #available(iOS 15.0, *) {
+            webView.underPageBackgroundColor = .systemBackground
+        }
+
+        // 下拉刷新
+        let refresh = UIRefreshControl()
+        refresh.addTarget(
+            context.coordinator,
+            action: #selector(Coordinator.pullToRefresh(_:)),
+            for: .valueChanged
+        )
+        webView.scrollView.refreshControl = refresh
+
+        webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
+        context.coordinator.webView = webView
+
+        webView.load(URLRequest(url: Self.homeURL))
+        return webView
+    }
+
+    func updateUIView(_ uiView: WKWebView, context: Context) {}
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
+        weak var webView: WKWebView?
+
+        @objc func pullToRefresh(_ sender: UIRefreshControl) {
+            webView?.reload()
+        }
+
+        // MARK: - NavigationDelegate
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            webView.scrollView.refreshControl?.endRefreshing()
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            didFailProvisionalNavigation navigation: WKNavigation!,
+            withError error: Error
+        ) {
+            webView.scrollView.refreshControl?.endRefreshing()
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            decidePolicyFor navigationAction: WKNavigationAction,
+            decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+        ) {
+            guard let url = navigationAction.request.url else {
+                decisionHandler(.allow)
+                return
+            }
+
+            // 新窗口（target=_blank / window.open）：
+            //  - Google 系页面（登录、帮助等）在应用内加载
+            //  - 其他外部链接交给系统 Safari
+            if navigationAction.targetFrame == nil {
+                if url.host?.contains("google.") == true {
+                    webView.load(URLRequest(url: url))
+                } else {
+                    UIApplication.shared.open(url)
+                }
+                decisionHandler(.cancel)
+                return
+            }
+
+            decisionHandler(.allow)
+        }
+
+        // MARK: - UIDelegate（保证网页内 alert/confirm/prompt 弹窗可用）
+
+        func webView(
+            _ webView: WKWebView,
+            runJavaScriptAlertPanelWithMessage message: String,
+            initiatedByFrame frame: WKFrameInfo,
+            completionHandler: @escaping () -> Void
+        ) {
+            let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "好", style: .default) { _ in completionHandler() })
+            present(alert)
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            runJavaScriptConfirmPanelWithMessage message: String,
+            initiatedByFrame frame: WKFrameInfo,
+            completionHandler: @escaping (Bool) -> Void
+        ) {
+            let alert = UIAlertController(title: nil, message: message, preferredStyle: .alert)
+            alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in completionHandler(true) })
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(false) })
+            present(alert)
+        }
+
+        func webView(
+            _ webView: WKWebView,
+            runJavaScriptTextInputPanelWithPrompt prompt: String,
+            defaultText: String?,
+            initiatedByFrame frame: WKFrameInfo,
+            completionHandler: @escaping (String?) -> Void
+        ) {
+            let alert = UIAlertController(title: nil, message: prompt, preferredStyle: .alert)
+            alert.addTextField { $0.text = defaultText }
+            alert.addAction(UIAlertAction(title: "确定", style: .default) { _ in
+                completionHandler(alert.textFields?.first?.text)
+            })
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel) { _ in completionHandler(nil) })
+            present(alert)
+        }
+
+        // MARK: - Private
+
+        private func present(_ alert: UIAlertController) {
+            var top = Self.rootViewController
+            while let presented = top?.presentedViewController {
+                top = presented
+            }
+            top?.present(alert, animated: true)
+        }
+
+        private static var rootViewController: UIViewController? {
+            let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            let window = scenes.flatMap(\.windows).first { $0.isKeyWindow }
+            return window?.rootViewController
+        }
+    }
+}

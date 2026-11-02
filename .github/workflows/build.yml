@@ -1,0 +1,46 @@
+name: Build TrollStore .tipa
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Build (unsigned, arm64)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project GeminiWeb.xcodeproj \
+            -scheme GeminiWeb \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            build 2>&1 | tee build.log | tail -40
+
+      - name: Package .tipa
+        run: |
+          mkdir -p Payload
+          cp -R "build/Build/Products/Release-iphoneos/GeminiWeb.app" Payload/
+          zip -qry GeminiWeb.tipa Payload
+          ls -lh GeminiWeb.tipa
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GeminiWeb-tipa
+          path: GeminiWeb.tipa
+          if-no-files-found: error

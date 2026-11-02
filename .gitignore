@@ -1,0 +1,14 @@
+# XcodeGen 生成物（云端构建时自动重新生成）
+GeminiWeb.xcodeproj/
+Support/
+
+# 构建产物
+build/
+dist/
+*.log
+
+# 系统文件
+.DS_Store
+
+# 工作区内部数据
+.workbuddy-ai/
