@@ -27,6 +27,10 @@ struct GeminiWebView: UIViewRepresentable {
         if #available(iOS 15.0, *) {
             webView.underPageBackgroundColor = .systemBackground
         }
+        // UA 标识（见 Tweaks.userAgentMode），避免被引导跳转官方 App
+        if let ua = Tweaks.userAgent {
+            webView.customUserAgent = ua
+        }
 
         // 下拉刷新
         let refresh = UIRefreshControl()
@@ -58,6 +62,41 @@ struct GeminiWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             webView.scrollView.refreshControl?.endRefreshing()
+            syncBackground(with: webView)
+        }
+
+        /// 读取网页实际背景色，同步到 WebView 的安全区/未覆盖区域底色，
+        /// 让全屏铺满后上下安全区与页面颜色无缝衔接（消除黑边）
+        private func syncBackground(with webView: WKWebView) {
+            let js = """
+            (function() {
+                var b = getComputedStyle(document.body).backgroundColor;
+                var h = getComputedStyle(document.documentElement).backgroundColor;
+                return (b && b !== 'rgba(0, 0, 0, 0)') ? b : h;
+            })();
+            """
+            webView.evaluateJavaScript(js) { [weak webView] result, _ in
+                guard let webView,
+                      let css = result as? String,
+                      let color = Self.color(fromCSSColor: css) else { return }
+                webView.backgroundColor = color
+                if #available(iOS 15.0, *) {
+                    webView.underPageBackgroundColor = color
+                }
+            }
+        }
+
+        /// 解析 "rgb(r, g, b)" / "rgba(r, g, b, a)"
+        private static func color(fromCSSColor css: String) -> UIColor? {
+            let parts = css.split(whereSeparator: { !"0123456789.".contains($0) })
+                .compactMap { Double($0) }
+            guard parts.count >= 3 else { return nil }
+            return UIColor(
+                red: CGFloat(parts[0] / 255.0),
+                green: CGFloat(parts[1] / 255.0),
+                blue: CGFloat(parts[2] / 255.0),
+                alpha: 1
+            )
         }
 
         func webView(
