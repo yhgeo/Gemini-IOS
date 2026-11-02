@@ -25,11 +25,11 @@ struct GeminiWebView: UIViewRepresentable {
         webView.allowsBackForwardNavigationGestures = true   // 侧滑返回
         // 启动时先按系统深/浅色预估 Gemini 的底色，消除冷启动时的黑边闪烁；
         // 页面加载完成后再由 syncBackground 校准为真实颜色
-        let initial = Self.geminiBackground(
+        let initial = Coordinator.geminiBackground(
             dark: webView.traitCollection.userInterfaceStyle == .dark
         )
         webView.backgroundColor = initial
-        Self.keyWindow()?.backgroundColor = initial
+        Coordinator.keyWindow()?.backgroundColor = initial
         if #available(iOS 15.0, *) {
             webView.underPageBackgroundColor = initial
         }
@@ -72,10 +72,10 @@ struct GeminiWebView: UIViewRepresentable {
             // 因此除立即同步外再做两次延时重试
             syncBackground(with: webView)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak webView] in
-                webView.map(syncBackground)
+                webView.map { self.syncBackground(with: $0) }
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak webView] in
-                webView.map(syncBackground)
+                webView.map { self.syncBackground(with: $0) }
             }
         }
 
