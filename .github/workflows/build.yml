@@ -10,6 +10,8 @@ permissions:
 
 jobs:
   build:
+    # commit message 带 [skip ci] 时不构建，避免文档类提交白烧分钟
+    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
     runs-on: macos-15
     steps:
       - name: Checkout
