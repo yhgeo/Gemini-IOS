@@ -5,6 +5,9 @@ on:
   push:
     branches: [main, master]
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15
@@ -38,9 +41,15 @@ jobs:
           zip -qry GeminiWeb.tipa Payload
           ls -lh GeminiWeb.tipa
 
-      - name: Upload artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: GeminiWeb-tipa
-          path: GeminiWeb.tipa
-          if-no-files-found: error
+      # 发布到 GitHub Release（不占 Actions artifact 存储配额）
+      - name: Publish .tipa to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" \
+            "build/Build/Products/Release-iphoneos/GeminiWeb.app/Info.plist")
+          TAG="v${VERSION}-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" GeminiWeb.tipa \
+            --title "GeminiWeb ${VERSION} (build ${GITHUB_RUN_NUMBER})" \
+            --notes "Automated TrollStore .tipa build from commit ${GITHUB_SHA}"
+          echo "Release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"
