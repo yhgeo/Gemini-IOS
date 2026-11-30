@@ -24,6 +24,18 @@ struct GeminiWebView: UIViewRepresentable {
         )
         config.userContentController.addUserScript(script)
 
+        // 公式重渲染：打包进 App 的 KaTeX + 修复脚本
+        // （Gemini 输出的公式里伸延符号的 <svg> 被裁掉，只有自己重画才能恢复根号）
+        if let katexURL = Bundle.main.url(forResource: "katex.min", withExtension: "js"),
+           let katexSource = try? String(contentsOf: katexURL, encoding: .utf8) {
+            let combined = katexSource + "\n;\n" + KatexFix.script
+            config.userContentController.addUserScript(WKUserScript(
+                source: combined,
+                injectionTime: .atDocumentEnd,
+                forMainFrameOnly: true
+            ))
+        }
+
         // 禁止页面缩放：尽早锁定 viewport + 拦截手势
         let viewportLock = WKUserScript(
             source: Tweaks.viewportLockScript,

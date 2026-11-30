@@ -2,16 +2,6 @@ import SwiftUI
 
 @main
 struct GeminiWebApp: App {
-    init() {
-        // HTTP 层缓存拉到最大：静态资源（JS/CSS/字体/头像）本地留存，
-        // 二次启动不再全部回源。注意：会话内容走 POST 接口，浏览器层无法缓存。
-        URLCache.shared = URLCache(
-            memoryCapacity: 128 * 1024 * 1024,
-            diskCapacity: 1024 * 1024 * 1024,
-            diskPath: "geminiweb-urlcache"
-        )
-    }
-
     var body: some Scene {
         WindowGroup {
             ContentView()

@@ -48,8 +48,6 @@ enum Tweaks {
         overflow-x: auto !important;
         overflow-y: visible !important;
         -webkit-overflow-scrolling: touch !important;
-        padding: 4px 0 !important;
-        margin: 2px 0 !important;
     }
     .math-block::-webkit-scrollbar,
     .math-display::-webkit-scrollbar {
@@ -112,57 +110,29 @@ enum Tweaks {
         -webkit-overflow-scrolling: touch !important;
     }
 
-    /* ===== 4. 输入框：只压编辑器自身 + 上下间距 ===== */
+    /* ===== 4. 输入框：只压编辑器自身 ===== */
     rich-textarea .ql-editor,
     .text-input-field .ql-editor {
         min-height: 24px !important;
         padding-top: 6px !important;
         padding-bottom: 6px !important;
     }
-    /* 输入区胶囊上下留白压缩（只改 padding，不碰高度与祖先尺寸） */
-    div:has(> rich-textarea) {
-        padding-top: 2px !important;
-        padding-bottom: 2px !important;
-    }
-    rich-textarea {
-        margin-top: 0 !important;
-        margin-bottom: 0 !important;
-    }
 
-    /* ===== 4.1 正文左右留白（Gemini 默认贴边） ===== */
+    /* ===== 4.1 正文左右留白（只加横向，纵向保持网页原样） ===== */
     .markdown,
     message-content .markdown,
     model-response .markdown {
-        padding-left: 16px !important;
-        padding-right: 16px !important;
+        padding-left: 18px !important;
+        padding-right: 18px !important;
     }
 
-    /* ===== 5. 正文排版（只碰排版属性，不碰 overflow / 尺寸） ===== */
+    /* ===== 5. 排版：只调行高，纵向间距全部交还网页默认 ===== */
     model-response,
     message-content,
     .response-container,
     .markdown {
-        line-height: 1.62 !important;
-        letter-spacing: .1px !important;
+        line-height: 1.6 !important;
         word-break: break-word;
-    }
-    p {
-        margin: .45em 0 !important;
-    }
-    ul, ol {
-        margin: .35em 0 !important;
-        padding-inline-start: 1.35em !important;
-    }
-    li {
-        margin: .22em 0 !important;
-    }
-    h1, h2, h3, h4 {
-        margin: .6em 0 .35em !important;
-        line-height: 1.35 !important;
-    }
-    blockquote {
-        margin: .5em 0 !important;
-        padding-inline-start: .8em !important;
     }
     img {
         max-width: 100% !important;

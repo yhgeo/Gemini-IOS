@@ -20,9 +20,10 @@ targets:
       path: Support/GeminiWeb-Info.plist
       properties:
         CFBundleDisplayName: Gemini Web
-        CFBundleShortVersionString: "1.6.0"
-        CFBundleVersion: "10"
-        UILaunchScreen: {}
+        CFBundleShortVersionString: "1.7.0"
+        CFBundleVersion: "11"
+        UILaunchScreen:
+          UIColorName: LaunchBackground
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
