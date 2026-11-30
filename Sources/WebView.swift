@@ -12,6 +12,8 @@ struct GeminiWebView: UIViewRepresentable {
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
+        // 允许页面 JS 触发 window.open（登录弹窗等），由 decidePolicy 统一接管
+        config.preferences.javaScriptCanOpenWindowsAutomatically = true
 
         // 注入自定义 CSS/JS（见 Tweaks.swift，可自行修改）
         let script = WKUserScript(
@@ -49,6 +51,8 @@ struct GeminiWebView: UIViewRepresentable {
 
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
+        // 下滑手势即可收起键盘
+        webView.scrollView.keyboardDismissMode = .interactive
         context.coordinator.webView = webView
 
         webView.load(URLRequest(url: Self.homeURL))
@@ -59,6 +63,8 @@ struct GeminiWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         weak var webView: WKWebView?
+        /// 失败自动重试的次数上限（每个页面导航重置）
+        private var retriedCount = 0
 
         @objc func pullToRefresh(_ sender: UIRefreshControl) {
             webView?.reload()
@@ -67,6 +73,7 @@ struct GeminiWebView: UIViewRepresentable {
         // MARK: - NavigationDelegate
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            retriedCount = 0
             webView.scrollView.refreshControl?.endRefreshing()
             // Gemini 是单页应用，背景色在加载完成后才异步绘制，
             // 因此除立即同步外再做两次延时重试
@@ -132,6 +139,15 @@ struct GeminiWebView: UIViewRepresentable {
             withError error: Error
         ) {
             webView.scrollView.refreshControl?.endRefreshing()
+            // 网络抖动时自动重试一次，避免直接白屏
+            let nsError = error as NSError
+            guard retriedCount < 1,
+                  nsError.domain == NSURLErrorDomain,
+                  nsError.code != NSURLErrorCancelled else { return }
+            retriedCount += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak webView] in
+                webView?.load(URLRequest(url: GeminiWebView.homeURL))
+            }
         }
 
         func webView(
