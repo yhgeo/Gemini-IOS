@@ -110,26 +110,38 @@ enum Tweaks {
         -webkit-overflow-scrolling: touch !important;
     }
 
-    /* ===== 4. 输入框：压掉多余高度与上下间距 ===== */
-    .input-area-container {
-        padding: 0 12px 6px !important;
+    /* ===== 4. 输入框：按实测 DOM 逐层压 =====
+       实测高度：.ql-editor 34 → .single-line-format 58（padding 12×2）
+                → .text-input-field 90（padding 16×2, min-height 48）
+       目标：34 + 4×2 + 8×2 = 58px */
+    .text-input-field.simplified-input-area,
+    .simplified-input-area {
+        min-height: 0 !important;
+        padding: 8px 10px !important;
     }
-    .text-input-field {
-        min-height: 48px !important;
-        border-radius: 26px !important;
+    .single-line-format {
+        padding: 4px 0 !important;
     }
-    .text-input-field rich-textarea,
-    rich-textarea.text-input-field-main,
+    .text-input-field_textarea-inner,
+    .text-input-field-main-area,
+    .textarea-wrapper,
+    rich-textarea.text-input-field_textarea,
     rich-textarea {
         min-height: 0 !important;
         padding-top: 0 !important;
         padding-bottom: 0 !important;
     }
-    rich-textarea .ql-editor,
-    .text-input-field .ql-editor,
     .ql-editor {
         min-height: 22px !important;
         padding: 4px 0 !important;
+    }
+
+    /* ===== 4.0 背景：深色下改用便于阅读的深灰，不用纯黑 ===== */
+    @media (prefers-color-scheme: dark) {
+        html,
+        body {
+            background-color: #1b1c1d !important;
+        }
     }
 
     /* ===== 4.1 正文左右留白 =====

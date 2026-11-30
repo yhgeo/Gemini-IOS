@@ -6,8 +6,12 @@ struct GeminiWebView: UIViewRepresentable {
 
     /// 加载状态回调：true = 正在加载，false = 完成/失败
     var onLoadingChanged: (Bool) -> Void = { _ in }
+    /// 页面底色回调：让状态栏区域 / 底边与页面颜色一致
+    var onBackgroundChanged: (UIColor) -> Void = { _ in }
 
-    func makeCoordinator() -> Coordinator { Coordinator(onLoadingChanged: onLoadingChanged) }
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onLoadingChanged: onLoadingChanged, onBackgroundChanged: onBackgroundChanged)
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -96,9 +100,12 @@ struct GeminiWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         weak var webView: WKWebView?
         private let onLoadingChanged: (Bool) -> Void
+        private let onBackgroundChanged: (UIColor) -> Void
 
-        init(onLoadingChanged: @escaping (Bool) -> Void) {
+        init(onLoadingChanged: @escaping (Bool) -> Void,
+             onBackgroundChanged: @escaping (UIColor) -> Void) {
             self.onLoadingChanged = onLoadingChanged
+            self.onBackgroundChanged = onBackgroundChanged
         }
 
         @objc func pullToRefresh(_ sender: UIRefreshControl) {
@@ -192,6 +199,7 @@ struct GeminiWebView: UIViewRepresentable {
                       let color = Self.color(fromCSSColor: css) else { return }
                 webView.backgroundColor = color
                 Self.keyWindow()?.backgroundColor = color
+                self.onBackgroundChanged(color)
                 if #available(iOS 15.0, *) {
                     webView.underPageBackgroundColor = color
                 }

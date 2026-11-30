@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 @main
 struct GeminiWebApp: App {
@@ -11,20 +12,28 @@ struct GeminiWebApp: App {
 
 struct ContentView: View {
     @State private var isLoading = true
+    /// 背景色跟随网页实际底色（状态栏 / 底边不再是另一种颜色）
+    @State private var background = UIColor(red: 27 / 255.0, green: 28 / 255.0, blue: 29 / 255.0, alpha: 1)
 
-    /// 启动底色固定深色，消除开屏白色闪屏
-    private let launchBackground = Color(red: 19 / 255.0, green: 19 / 255.0, blue: 20 / 255.0)
+    private var backgroundColor: Color {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+        background.getRed(&r, green: &g, blue: &b, alpha: &a)
+        return Color(red: Double(r), green: Double(g), blue: Double(b), opacity: Double(a))
+    }
 
     var body: some View {
         ZStack {
-            launchBackground
+            backgroundColor
                 .ignoresSafeArea()
 
-            // WebView 只占安全区，顶部不会被状态栏遮挡；
-            // 安全区外颜色由 WebView.swift 的 syncBackground 同步
-            GeminiWebView(onLoadingChanged: { isLoading = $0 })
+            // 顶部保留安全区（页面内容不会被状态栏压住），
+            // 底部铺到屏幕边缘（消除 Home 指示条上方那条留白）
+            GeminiWebView(
+                onLoadingChanged: { isLoading = $0 },
+                onBackgroundChanged: { background = $0 }
+            )
+            .ignoresSafeArea(edges: .bottom)
 
-            // 加载指示：深色卡片，与开屏底色一致
             if isLoading {
                 ProgressView()
                     .progressViewStyle(.circular)
@@ -36,9 +45,6 @@ struct ContentView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: isLoading)
-        // 键盘不改变 WebView 高度：
-        // 弹出时不再挤压页面（消除会话跳动），收起时不再重排（消除缩放闪动）。
-        // 输入框跟随由网页自身的 visualViewport 处理，与 Safari 行为一致。
         .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 }
