@@ -83,6 +83,25 @@ enum Tweaks {
         overflow: hidden !important;
     }
 
+    /* ===== 2.2 根号/伸延符号重绘与配色 =====
+       Google 官方论坛同类报告：暗色模式下公式不可见、长按选取才浮现，
+       指向 WebKit 的 SVG 绘制 / 合成层问题。双保险：
+       1) fill 强制跟随 currentColor，避免深色主题下黑底黑线
+       2) 图层提升，逼 WebKit 单独合成并重绘该 SVG */
+    .katex svg path,
+    .katex svg use,
+    ms-katex svg path,
+    ms-katex svg use {
+        fill: currentColor !important;
+        stroke: currentColor !important;
+    }
+    .katex svg,
+    ms-katex svg {
+        will-change: transform;
+        transform: translateZ(0);
+        backface-visibility: hidden;
+    }
+
     /* ===== 3. 代码块 / 表格 ===== */
     pre,
     table,
@@ -93,12 +112,29 @@ enum Tweaks {
         -webkit-overflow-scrolling: touch !important;
     }
 
-    /* ===== 4. 输入框：只压编辑器自身 ===== */
+    /* ===== 4. 输入框：只压编辑器自身 + 上下间距 ===== */
     rich-textarea .ql-editor,
     .text-input-field .ql-editor {
         min-height: 24px !important;
         padding-top: 6px !important;
         padding-bottom: 6px !important;
+    }
+    /* 输入区胶囊上下留白压缩（只改 padding，不碰高度与祖先尺寸） */
+    div:has(> rich-textarea) {
+        padding-top: 2px !important;
+        padding-bottom: 2px !important;
+    }
+    rich-textarea {
+        margin-top: 0 !important;
+        margin-bottom: 0 !important;
+    }
+
+    /* ===== 4.1 正文左右留白（Gemini 默认贴边） ===== */
+    .markdown,
+    message-content .markdown,
+    model-response .markdown {
+        padding-left: 16px !important;
+        padding-right: 16px !important;
     }
 
     /* ===== 5. 正文排版（只碰排版属性，不碰 overflow / 尺寸） ===== */
@@ -255,20 +291,50 @@ enum Tweaks {
 
         out.hasShadow = !!(el.shadowRoot);
 
-        // 根号专项：SVG 实际渲染高度 vs 属性高度（塌陷时会差 2 个数量级）
-        var roots = document.querySelectorAll('.katex .sqrt svg, ms-katex .sqrt svg');
-        out.sqrtCount = roots.length;
-        out.sqrtSvg = [];
-        for (var k = 0; k < roots.length && k < 3; k++) {
-            var s = roots[k];
-            var scs = getComputedStyle(s);
-            out.sqrtSvg.push({
-                rect: rect(s),
-                cssHeight: scs.height,
-                cssMaxHeight: scs.maxHeight,
-                attrHeight: s.getAttribute('height'),
-                attrWidth: s.getAttribute('width')
-            });
+        // 根号专项：按 data-math 里的 \sqrt 定位（.sqrt 类可能根本不存在）
+        var sqrtBlocks = [];
+        var allMath = document.querySelectorAll('[data-math]');
+        for (var m = 0; m < allMath.length; m++) {
+            var tex = allMath[m].getAttribute('data-math') || '';
+            if (tex.indexOf('sqrt') >= 0) sqrtBlocks.push(allMath[m]);
+        }
+        out.sqrtBlockCount = sqrtBlocks.length;
+
+        if (sqrtBlocks.length) {
+            var t = sqrtBlocks[0];
+            out.sqrtTex = (t.getAttribute('data-math') || '').slice(0, 160);
+            out.sqrtOuter = t.outerHTML.slice(0, 1800);
+
+            var katexEl = t.querySelector('.katex');
+            var htmlLayer = t.querySelector('.katex-html');
+            out.hasKatex = !!katexEl;
+            out.htmlLen = htmlLayer ? htmlLayer.textContent.length : -1;
+            out.htmlRect = htmlLayer ? rect(htmlLayer) : 'none';
+
+            if (katexEl) {
+                var kcs = getComputedStyle(katexEl);
+                out.katexColor = kcs.color;
+                out.katexFillColor = kcs.webkitTextFillColor || kcs.color;
+                out.katexOpacity = kcs.opacity;
+                out.katexVisibility = kcs.visibility;
+            }
+
+            var svgs = t.querySelectorAll('svg');
+            out.sqrtSvgTotal = svgs.length;
+            out.sqrtSvg = [];
+            for (var n = 0; n < svgs.length && n < 3; n++) {
+                var s = svgs[n];
+                var scs = getComputedStyle(s);
+                out.sqrtSvg.push({
+                    rect: rect(s),
+                    fill: scs.fill,
+                    color: scs.color,
+                    cssHeight: scs.height,
+                    attrHeight: s.getAttribute('height'),
+                    attrWidth: s.getAttribute('width'),
+                    parentClass: cls(s.parentElement)
+                });
+            }
         }
 
         return JSON.stringify(out, null, 1);

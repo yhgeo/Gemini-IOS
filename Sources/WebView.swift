@@ -35,11 +35,9 @@ struct GeminiWebView: UIViewRepresentable {
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true   // 侧滑返回
 
-        // 启动时按系统深浅色预估底色，消除冷启动闪烁；
+        // 启动底色固定深色（#131314），开屏不再白闪；
         // 页面加载完成后由 syncBackground 校准为真实颜色
-        let initial = Coordinator.geminiBackground(
-            dark: webView.traitCollection.userInterfaceStyle == .dark
-        )
+        let initial = Coordinator.geminiBackground(dark: true)
         webView.backgroundColor = initial
         Coordinator.keyWindow()?.backgroundColor = initial
         if #available(iOS 15.0, *) {
