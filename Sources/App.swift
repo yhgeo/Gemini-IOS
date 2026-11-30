@@ -27,7 +27,10 @@ struct ContentView: View {
                 ProgressView()
                     .progressViewStyle(.circular)
                     .padding(20)
-                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .background(
+                        RoundedRectangle(cornerRadius: 16)
+                            .fill(Color(.secondarySystemBackground))
+                    )
             }
         }
         .animation(.easeOut(duration: 0.2), value: isLoading)
