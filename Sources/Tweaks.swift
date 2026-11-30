@@ -291,7 +291,7 @@ enum Tweaks {
 
         out.hasShadow = !!(el.shadowRoot);
 
-        // 根号专项：按 data-math 里的 \sqrt 定位（.sqrt 类可能根本不存在）
+        // 根号专项：按 data-math 中是否含 sqrt 定位（.sqrt 类可能根本不存在）
         var sqrtBlocks = [];
         var allMath = document.querySelectorAll('[data-math]');
         for (var m = 0; m < allMath.length; m++) {
