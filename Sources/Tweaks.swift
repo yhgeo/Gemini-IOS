@@ -110,28 +110,48 @@ enum Tweaks {
         -webkit-overflow-scrolling: touch !important;
     }
 
-    /* ===== 4. 输入框：只压编辑器自身 ===== */
+    /* ===== 4. 输入框：压掉多余高度与上下间距 ===== */
+    .input-area-container {
+        padding: 0 12px 6px !important;
+    }
+    .text-input-field {
+        min-height: 48px !important;
+        border-radius: 26px !important;
+    }
+    .text-input-field rich-textarea,
+    rich-textarea.text-input-field-main,
+    rich-textarea {
+        min-height: 0 !important;
+        padding-top: 0 !important;
+        padding-bottom: 0 !important;
+    }
     rich-textarea .ql-editor,
-    .text-input-field .ql-editor {
-        min-height: 24px !important;
-        padding-top: 6px !important;
-        padding-bottom: 6px !important;
+    .text-input-field .ql-editor,
+    .ql-editor {
+        min-height: 22px !important;
+        padding: 4px 0 !important;
     }
 
-    /* ===== 4.1 正文左右留白（只加横向，纵向保持网页原样） ===== */
+    /* ===== 4.1 正文左右留白 =====
+       Gemini 的 .markdown 是 content-box：只加 padding 会让内容盒
+       变成 100% + 36px 并向右溢出（左侧有留白、右侧贴边）。
+       必须同时改成 border-box 并锁定最大宽度。 */
     .markdown,
     message-content .markdown,
     model-response .markdown {
+        box-sizing: border-box !important;
+        max-width: 100% !important;
         padding-left: 18px !important;
         padding-right: 18px !important;
+        margin-left: 0 !important;
+        margin-right: 0 !important;
     }
 
-    /* ===== 5. 排版：只调行高，纵向间距全部交还网页默认 ===== */
+    /* ===== 5. 排版：纵向完全交还网页默认，仅保留断词 ===== */
     model-response,
     message-content,
     .response-container,
     .markdown {
-        line-height: 1.6 !important;
         word-break: break-word;
     }
     img {
@@ -306,6 +326,28 @@ enum Tweaks {
                 });
             }
         }
+
+        // 输入框 DOM：用于精确定位（class 名混淆，需实测）
+        try {
+            var ed = document.querySelector('[contenteditable="true"]');
+            if (ed) {
+                var cchain = [];
+                var node = ed;
+                for (var c = 0; c < 7 && node; c++) {
+                    var ccs = getComputedStyle(node);
+                    cchain.push({
+                        tag: node.tagName,
+                        cls: cls(node),
+                        rect: rect(node),
+                        padding: ccs.padding,
+                        margin: ccs.margin,
+                        minHeight: ccs.minHeight
+                    });
+                    node = node.parentElement;
+                }
+                out.composerChain = cchain;
+            }
+        } catch (e) {}
 
         return JSON.stringify(out, null, 1);
     })();

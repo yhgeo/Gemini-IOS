@@ -50,24 +50,11 @@ enum KatexFix {
             } catch (e) {}
         }
 
-        function tuneComposer() {
-            try {
-                var ta = document.querySelector('rich-textarea');
-                var p = ta && ta.parentElement;
-                for (var k = 0; k < 2 && p; k++) {
-                    p.style.paddingTop = '2px';
-                    p.style.paddingBottom = '2px';
-                    p = p.parentElement;
-                }
-            } catch (e) {}
-        }
-
         function run() {
             var nodes = document.querySelectorAll('[data-math]');
             for (var i = 0; i < nodes.length; i++) {
                 if (needsFix(nodes[i])) render(nodes[i]);
             }
-            tuneComposer();
         }
 
         // 等首屏渲染稳定

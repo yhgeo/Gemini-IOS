@@ -46,6 +46,10 @@ struct GeminiWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true   // 侧滑返回
+        // 关键：关闭不透明层。WKWebView 首帧绘制前默认铺白底，
+        // 这是"启动屏已深色、打开仍白闪一下"的真正来源。
+        webView.isOpaque = false
+        webView.scrollView.backgroundColor = .clear
 
         // 启动底色固定深色（#131314），开屏不再白闪；
         // 页面加载完成后由 syncBackground 校准为真实颜色
