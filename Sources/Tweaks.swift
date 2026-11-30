@@ -64,16 +64,23 @@ enum Tweaks {
     mjx-container,
     math {
         overflow: visible !important;
+    }
+
+    /* ===== 2.1 根号修复（根因已确认）=====
+       KaTeX 的根号由 <svg width="400em" height="1.08em"> 绘制，
+       尺寸来自 SVG 表现属性；任何 CSS 的 height:auto / max-height
+       都会覆盖表现属性，使高度塌陷到 0.078px，肉眼完全不可见。
+       官方推荐修法：让 svg 高度继承父级 .hide-tail 的行内 height。 */
+    .katex-html svg,
+    .katex svg,
+    ms-katex svg {
+        height: inherit !important;
         max-height: none !important;
     }
-    /* KaTeX 根号靠 .hide-tail 裁剪可变高度的 SVG；
-       父层高度算错时整条横线消失，这里给 SVG 纵向余量 */
+    /* 恢复 KaTeX 对根号尾巴的裁剪语义（hide-tail 靠 overflow:hidden 截取可变宽度） */
     .katex .sqrt .hide-tail,
-    .katex .sqrt svg,
-    ms-katex .sqrt .hide-tail,
-    ms-katex .sqrt svg {
-        overflow: visible !important;
-        min-height: 1px;
+    ms-katex .sqrt .hide-tail {
+        overflow: hidden !important;
     }
 
     /* ===== 3. 代码块 / 表格 ===== */
@@ -247,6 +254,23 @@ enum Tweaks {
         out.zeroHeight = zeros;
 
         out.hasShadow = !!(el.shadowRoot);
+
+        // 根号专项：SVG 实际渲染高度 vs 属性高度（塌陷时会差 2 个数量级）
+        var roots = document.querySelectorAll('.katex .sqrt svg, ms-katex .sqrt svg');
+        out.sqrtCount = roots.length;
+        out.sqrtSvg = [];
+        for (var k = 0; k < roots.length && k < 3; k++) {
+            var s = roots[k];
+            var scs = getComputedStyle(s);
+            out.sqrtSvg.push({
+                rect: rect(s),
+                cssHeight: scs.height,
+                cssMaxHeight: scs.maxHeight,
+                attrHeight: s.getAttribute('height'),
+                attrWidth: s.getAttribute('width')
+            });
+        }
+
         return JSON.stringify(out, null, 1);
     })();
     """
