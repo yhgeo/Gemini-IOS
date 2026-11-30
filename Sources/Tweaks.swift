@@ -144,6 +144,14 @@ enum Tweaks {
         }
     }
 
+    /* ===== 4.05 底部安全区 =====
+       viewport-fit=cover 后页面背景铺满屏底（消除渐变色差带），
+       这里用 env() 把输入区抬到 Home 指示条上方，避免被遮挡 */
+    .input-area-container,
+    div:has(> .simplified-input-area) {
+        padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)) !important;
+    }
+
     /* ===== 4.1 正文左右留白 =====
        Gemini 的 .markdown 是 content-box：只加 padding 会让内容盒
        变成 100% + 36px 并向右溢出（左侧有留白、右侧贴边）。
@@ -181,12 +189,12 @@ enum Tweaks {
                 var metas = document.querySelectorAll('meta[name="viewport"]');
                 for (var i = 0; i < metas.length; i++) {
                     metas[i].setAttribute('content',
-                        'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
+                        'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover');
                 }
                 if (!metas.length) {
                     var m = document.createElement('meta');
                     m.name = 'viewport';
-                    m.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
+                    m.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover';
                     (document.head || document.documentElement).appendChild(m);
                 }
             } catch (e) {}
