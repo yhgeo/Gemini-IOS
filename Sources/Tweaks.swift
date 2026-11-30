@@ -1,34 +1,32 @@
 import Foundation
 
 /// 页面注入层。铁律（血泪教训）：
-/// 1. 只改 CSS 属性，绝不移动 / 重排网页节点 —— 搬动 mjx-container 会破坏 Angular 渲染树，整页白屏
+/// 1. 只改 CSS 属性，绝不移动 / 重排网页节点 —— 搬动公式节点会破坏 Angular 渲染树，整页白屏
 /// 2. 不碰祖先链尺寸属性 —— 批量清 min-height 会让主列塌陷，键盘弹出后黑屏
-/// 3. 公式元素本身绝不设 overflow —— 一旦设了横向滚动，纵向会被强制成 auto，根号横线又被裁掉
-/// 4. 不在首屏渲染前介入 —— 延迟 1.5s，且只扫最新一条回答
-/// 5. 全程 try/catch，连续异常自动自我禁用，宁可少优化也不能白屏
+/// 3. 横向滚动只加在"显示级公式容器"，绝不加在整条消息或行内公式上
+/// 4. 不做全文档 DOM 扫描 —— 选择器猜不中，还会在流式输出时吃满 CPU
+/// 5. 诊断靠双指轻点，不靠猜
 enum Tweaks {
 
     // MARK: - UA 标识
 
-    /// - .iPad：推荐。平板版网页，不引导跳官方 App，字号适合手机
-    /// - .desktop：电脑端标识，不跳转，但桌面布局会被缩放，文字偏小
-    /// - .mobile：手机端标识，会出现"打开 App"引导（不推荐）
     enum UAMode { case iPad, desktop, mobile }
 
     static let userAgentMode: UAMode = .iPad
 
+    static let iPadUA = "Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) "
+        + "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+        + "Version/16.6 Mobile/15E148 Safari/604.1"
+
+    static let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        + "AppleWebKit/605.1.15 (KHTML, like Gecko) "
+        + "Version/17.6 Safari/605.1.15"
+
     static var userAgent: String? {
         switch userAgentMode {
-        case .iPad:
-            return "Mozilla/5.0 (iPad; CPU OS 16_6 like Mac OS X) "
-                + "AppleWebKit/605.1.15 (KHTML, like Gecko) "
-                + "Version/16.6 Mobile/15E148 Safari/604.1"
-        case .desktop:
-            return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
-                + "AppleWebKit/605.1.15 (KHTML, like Gecko) "
-                + "Version/17.6 Safari/605.1.15"
-        case .mobile:
-            return nil
+        case .iPad: return iPadUA
+        case .desktop: return desktopUA
+        case .mobile: return nil
         }
     }
 
@@ -40,37 +38,42 @@ enum Tweaks {
         -webkit-text-size-adjust: 100%;
     }
 
-    /* ===== 1. 公式：只解裁切，绝不加 overflow =====
-       overflow-x: auto 会让 overflow-y 退化为 auto，根号横线被裁成空白 */
-    mjx-container,
-    math,
-    .katex,
-    [class*="math"],
-    [class*="equation"],
-    [class*="formula"],
-    [class*="latex"] {
-        overflow: visible !important;
-        max-height: none !important;
-        max-width: none !important;
-        -webkit-text-size-adjust: 100%;
-    }
-
-    /* ===== 2. 滚动职责交给消息容器：整条回答可横向拖动 =====
-       文字仍在容器宽度内换行，只有不可断行的公式/代码会溢出并触发横向滚动 */
-    model-response,
-    message-content,
-    .markdown,
-    .response-container {
+    /* ===== 1. 显示级公式：唯一允许横向滚动的元素 =====
+       Gemini 的显示公式是 .math-block / .math-display（内部 ms-katex / KaTeX）。
+       padding 上下各 4px 给根号横线留出裁剪缓冲区（overflow 裁剪的是 padding box） */
+    .math-block,
+    .math-display {
+        display: block !important;
+        max-width: 100% !important;
         overflow-x: auto !important;
         overflow-y: visible !important;
-        max-width: 100% !important;
         -webkit-overflow-scrolling: touch !important;
+        padding: 4px 0 !important;
+        margin: 2px 0 !important;
     }
-    model-response::-webkit-scrollbar,
-    message-content::-webkit-scrollbar,
-    .markdown::-webkit-scrollbar,
-    .response-container::-webkit-scrollbar {
+    .math-block::-webkit-scrollbar,
+    .math-display::-webkit-scrollbar {
         display: none;
+    }
+
+    /* ===== 2. 行内公式 / KaTeX 内部：只解裁切，不加滚动 ===== */
+    .math-inline,
+    ms-katex,
+    .katex,
+    .katex-display,
+    mjx-container,
+    math {
+        overflow: visible !important;
+        max-height: none !important;
+    }
+    /* KaTeX 根号靠 .hide-tail 裁剪可变高度的 SVG；
+       父层高度算错时整条横线消失，这里给 SVG 纵向余量 */
+    .katex .sqrt .hide-tail,
+    .katex .sqrt svg,
+    ms-katex .sqrt .hide-tail,
+    ms-katex .sqrt svg {
+        overflow: visible !important;
+        min-height: 1px;
     }
 
     /* ===== 3. 代码块 / 表格 ===== */
@@ -91,7 +94,7 @@ enum Tweaks {
         padding-bottom: 6px !important;
     }
 
-    /* ===== 5. 正文排版 ===== */
+    /* ===== 5. 正文排版（只碰排版属性，不碰 overflow / 尺寸） ===== */
     model-response,
     message-content,
     .response-container,
@@ -126,8 +129,6 @@ enum Tweaks {
 
     // MARK: - 禁止页面缩放（documentStart 注入）
 
-    /// 双保险：改 viewport meta + 拦截多点手势。
-    /// WKWebView 对 user-scalable=no 支持不稳定，手势拦截是兜底。
     static let viewportLockScript: String = """
     (function () {
         function lockViewport() {
@@ -149,72 +150,18 @@ enum Tweaks {
         lockViewport();
         document.addEventListener('DOMContentLoaded', lockViewport);
 
-        // 拦截双指缩放（WebKit 的 gesture 事件）
         ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (name) {
             document.addEventListener(name, function (e) { e.preventDefault(); }, { passive: false });
         });
 
-        // 兜底：多点触摸直接阻断
         document.addEventListener('touchmove', function (e) {
             if (e.touches && e.touches.length > 1) e.preventDefault();
         }, { passive: false });
     })();
     """
 
-    // MARK: - 运行时脚本（只打标记，不动结构）
+    // MARK: - 注入脚本（纯 CSS，无 DOM 扫描）
 
-    private static let js: String = """
-    (function () {
-        'use strict';
-        if (window.__gwTweaksRunning) return;
-        window.__gwTweaksRunning = true;
-
-        var BLOCK_CLASS = 'gw-block-scroll';
-        var errors = 0;
-
-        function safe(fn) {
-            try {
-                fn();
-            } catch (e) {
-                errors += 1;
-                if (errors > 3) window.__gwTweaksRunning = false;
-            }
-        }
-
-        function markLatestReply() {
-            var msgs = document.querySelectorAll('model-response');
-            if (!msgs.length) return;
-            var root = msgs[msgs.length - 1];
-
-            // 只给代码块/表格开横向滚动；公式不碰（滚动由消息容器承担）
-            var blocks = root.querySelectorAll('pre, table, code-block');
-            for (var j = 0; j < blocks.length; j++) {
-                blocks[j].classList.add(BLOCK_CLASS);
-            }
-        }
-
-        var pending = null;
-        function schedule() {
-            if (pending) return;
-            pending = setTimeout(function () {
-                pending = null;
-                safe(markLatestReply);
-            }, 800);
-        }
-
-        function boot() {
-            safe(markLatestReply);
-            var mo = new MutationObserver(schedule);
-            mo.observe(document.body, { childList: true, subtree: true });
-            window.addEventListener('resize', schedule, { passive: true });
-        }
-
-        // 等 Gemini 首屏渲染完成再介入，避免干扰框架启动
-        setTimeout(function () { safe(boot); }, 1500);
-    })();
-    """
-
-    /// 完整注入脚本：挂 CSS + 延迟执行 JS
     static var userScriptSource: String {
         let cssJSON = String(
             data: (try? JSONEncoder().encode(css)) ?? Data("".utf8),
@@ -230,9 +177,77 @@ enum Tweaks {
                 style.textContent = \(cssJSON);
                 (document.head || document.documentElement).appendChild(style);
             } catch (e) {}
-
-            \(js)
         })();
         """
     }
+
+    // MARK: - 诊断脚本（双指轻点触发，结果复制到剪贴板）
+
+    /// 输出：公式节点数量、首个公式的 HTML 片段、五层祖先链的计算样式、零高度后代清单。
+    /// 目的：确认 Gemini 实际用的是 .math-block / ms-katex / .katex 中的哪一套，
+    /// 以及根号元素是被裁切、零高度还是根本没渲染。
+    static let diagnosticScript: String = """
+    (function () {
+        function cls(el) {
+            var c = el.className;
+            if (typeof c === 'string') return c.slice(0, 60);
+            if (c && c.baseVal) return String(c.baseVal).slice(0, 60);
+            return '';
+        }
+        function rect(el) {
+            var r = el.getBoundingClientRect();
+            return Math.round(r.width) + 'x' + Math.round(r.height);
+        }
+
+        var out = {
+            url: location.href.slice(0, 80),
+            ua: navigator.userAgent.slice(0, 90),
+            vw: document.documentElement.clientWidth
+        };
+
+        var sel = '.math-block, .math-display, .math-inline, ms-katex, .katex';
+        var nodes = document.querySelectorAll(sel);
+        out.count = nodes.length;
+        if (!nodes.length) {
+            out.hint = 'NO_MATH_NODE';
+            return JSON.stringify(out, null, 1);
+        }
+
+        var el = nodes[0];
+        out.tag = el.tagName;
+        out.class = cls(el);
+        out.html = el.outerHTML.slice(0, 900);
+
+        var chain = [];
+        var n = el;
+        for (var i = 0; i < 5 && n; i++) {
+            var cs = getComputedStyle(n);
+            chain.push({
+                tag: n.tagName,
+                cls: cls(n),
+                display: cs.display,
+                overflow: cs.overflow,
+                height: cs.height,
+                lineHeight: cs.lineHeight,
+                fontSize: cs.fontSize,
+                rect: rect(n)
+            });
+            n = n.parentElement;
+        }
+        out.chain = chain;
+
+        var zeros = [];
+        var kids = el.querySelectorAll('*');
+        for (var j = 0; j < kids.length && zeros.length < 8; j++) {
+            var r = kids[j].getBoundingClientRect();
+            if (r.width > 0 && r.height < 1) {
+                zeros.push(kids[j].tagName + '.' + cls(kids[j]) + ' ' + rect(kids[j]));
+            }
+        }
+        out.zeroHeight = zeros;
+
+        out.hasShadow = !!(el.shadowRoot);
+        return JSON.stringify(out, null, 1);
+    })();
+    """
 }

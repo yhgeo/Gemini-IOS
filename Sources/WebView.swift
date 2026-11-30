@@ -64,6 +64,15 @@ struct GeminiWebView: UIViewRepresentable {
         webView.uiDelegate = context.coordinator
         context.coordinator.webView = webView
 
+        // 双指轻点 = 诊断（复制页面公式信息到剪贴板，可一键切换 UA 对比渲染）
+        let diagnostic = UITapGestureRecognizer(
+            target: context.coordinator,
+            action: #selector(Coordinator.handleDiagnosticTap(_:))
+        )
+        diagnostic.numberOfTouchesRequired = 2
+        diagnostic.cancelsTouchesInView = false
+        webView.addGestureRecognizer(diagnostic)
+
         webView.load(URLRequest(url: Self.homeURL))
         return webView
     }
@@ -80,6 +89,44 @@ struct GeminiWebView: UIViewRepresentable {
 
         @objc func pullToRefresh(_ sender: UIRefreshControl) {
             webView?.reload()
+        }
+
+        // MARK: - 诊断（双指轻点）
+
+        @objc func handleDiagnosticTap(_ recognizer: UITapGestureRecognizer) {
+            guard let webView else { return }
+            webView.evaluateJavaScript(Tweaks.diagnosticScript) { [weak self] result, error in
+                let text: String
+                if let result = result as? String {
+                    text = result
+                } else {
+                    text = "诊断脚本无返回：\(error?.localizedDescription ?? "unknown")"
+                }
+                UIPasteboard.general.string = text
+                self?.presentDiagnostic(text)
+            }
+        }
+
+        private func presentDiagnostic(_ text: String) {
+            let vc = UIAlertController(
+                title: "诊断信息已复制到剪贴板",
+                message: String(text.prefix(700)),
+                preferredStyle: .alert
+            )
+            vc.addAction(UIAlertAction(title: "切桌面 UA 重载", style: .default) { [weak self] _ in
+                self?.switchUserAgent(Tweaks.desktopUA)
+            })
+            vc.addAction(UIAlertAction(title: "切回 iPad UA 重载", style: .default) { [weak self] _ in
+                self?.switchUserAgent(Tweaks.iPadUA)
+            })
+            vc.addAction(UIAlertAction(title: "关闭", style: .cancel))
+            present(vc)
+        }
+
+        private func switchUserAgent(_ ua: String) {
+            guard let webView else { return }
+            webView.customUserAgent = ua
+            webView.reload()
         }
 
         // MARK: - NavigationDelegate
