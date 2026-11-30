@@ -4,7 +4,10 @@ import WebKit
 struct GeminiWebView: UIViewRepresentable {
     static let homeURL = URL(string: "https://gemini.google.com/app")!
 
-    func makeCoordinator() -> Coordinator { Coordinator() }
+    /// 加载状态回调：true = 正在加载，false = 完成/失败
+    var onLoadingChanged: (Bool) -> Void = { _ in }
+
+    func makeCoordinator() -> Coordinator { Coordinator(onLoadingChanged: onLoadingChanged) }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -12,10 +15,8 @@ struct GeminiWebView: UIViewRepresentable {
         config.websiteDataStore = .default()
         config.allowsInlineMediaPlayback = true
         config.mediaTypesRequiringUserActionForPlayback = []
-        // 允许页面 JS 触发 window.open（登录弹窗等），由 decidePolicy 统一接管
-        config.preferences.javaScriptCanOpenWindowsAutomatically = true
 
-        // 注入自定义 CSS/JS（见 Tweaks.swift，可自行修改）
+        // 注入层（见 Tweaks.swift）
         let script = WKUserScript(
             source: Tweaks.userScriptSource,
             injectionTime: .atDocumentEnd,
@@ -25,8 +26,9 @@ struct GeminiWebView: UIViewRepresentable {
 
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true   // 侧滑返回
-        // 启动时先按系统深/浅色预估 Gemini 的底色，消除冷启动时的黑边闪烁；
-        // 页面加载完成后再由 syncBackground 校准为真实颜色
+
+        // 启动时按系统深浅色预估底色，消除冷启动闪烁；
+        // 页面加载完成后由 syncBackground 校准为真实颜色
         let initial = Coordinator.geminiBackground(
             dark: webView.traitCollection.userInterfaceStyle == .dark
         )
@@ -35,7 +37,8 @@ struct GeminiWebView: UIViewRepresentable {
         if #available(iOS 15.0, *) {
             webView.underPageBackgroundColor = initial
         }
-        // UA 标识（见 Tweaks.userAgentMode），避免被引导跳转官方 App
+
+        // UA 标识（见 Tweaks.userAgentMode）
         if let ua = Tweaks.userAgent {
             webView.customUserAgent = ua
         }
@@ -51,8 +54,6 @@ struct GeminiWebView: UIViewRepresentable {
 
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
-        // 下滑手势即可收起键盘
-        webView.scrollView.keyboardDismissMode = .interactive
         context.coordinator.webView = webView
 
         webView.load(URLRequest(url: Self.homeURL))
@@ -63,8 +64,11 @@ struct GeminiWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {
         weak var webView: WKWebView?
-        /// 失败自动重试的次数上限（每个页面导航重置）
-        private var retriedCount = 0
+        private let onLoadingChanged: (Bool) -> Void
+
+        init(onLoadingChanged: @escaping (Bool) -> Void) {
+            self.onLoadingChanged = onLoadingChanged
+        }
 
         @objc func pullToRefresh(_ sender: UIRefreshControl) {
             webView?.reload()
@@ -72,11 +76,14 @@ struct GeminiWebView: UIViewRepresentable {
 
         // MARK: - NavigationDelegate
 
+        func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            onLoadingChanged(true)
+        }
+
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            retriedCount = 0
             webView.scrollView.refreshControl?.endRefreshing()
-            // Gemini 是单页应用，背景色在加载完成后才异步绘制，
-            // 因此除立即同步外再做两次延时重试
+            onLoadingChanged(false)
+            // Gemini 是 SPA，背景色异步绘制，分三次校准
             syncBackground(with: webView)
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak webView] in
                 webView.map { self.syncBackground(with: $0) }
@@ -86,8 +93,22 @@ struct GeminiWebView: UIViewRepresentable {
             }
         }
 
-        /// 读取网页实际背景色，同步到 WebView 与系统窗口的
-        /// 安全区/未覆盖区域底色，使颜色无缝衔接（消除黑边）
+        func webView(
+            _ webView: WKWebView,
+            didFailProvisionalNavigation navigation: WKNavigation!,
+            withError error: Error
+        ) {
+            webView.scrollView.refreshControl?.endRefreshing()
+            onLoadingChanged(false)
+        }
+
+        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            webView.scrollView.refreshControl?.endRefreshing()
+            onLoadingChanged(false)
+        }
+
+        /// 读取网页实际背景色，同步到 WebView 与系统窗口，
+        /// 让安全区（状态栏 / Home 指示条）与页面无缝衔接
         private func syncBackground(with webView: WKWebView) {
             let js = """
             (function() {
@@ -135,23 +156,6 @@ struct GeminiWebView: UIViewRepresentable {
 
         func webView(
             _ webView: WKWebView,
-            didFailProvisionalNavigation navigation: WKNavigation!,
-            withError error: Error
-        ) {
-            webView.scrollView.refreshControl?.endRefreshing()
-            // 网络抖动时自动重试一次，避免直接白屏
-            let nsError = error as NSError
-            guard retriedCount < 1,
-                  nsError.domain == NSURLErrorDomain,
-                  nsError.code != NSURLErrorCancelled else { return }
-            retriedCount += 1
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak webView] in
-                webView?.load(URLRequest(url: GeminiWebView.homeURL))
-            }
-        }
-
-        func webView(
-            _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
         ) {
@@ -176,7 +180,7 @@ struct GeminiWebView: UIViewRepresentable {
             decisionHandler(.allow)
         }
 
-        // MARK: - UIDelegate（保证网页内 alert/confirm/prompt 弹窗可用）
+        // MARK: - UIDelegate（网页 alert / confirm / prompt）
 
         func webView(
             _ webView: WKWebView,

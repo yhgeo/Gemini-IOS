@@ -10,11 +10,26 @@ struct GeminiWebApp: App {
 }
 
 struct ContentView: View {
+    @State private var isLoading = true
+
     var body: some View {
-        // 不使用 ignoresSafeArea：WebView 只占据安全区，
-        // 顶部内容不会被状态栏/刘海遮挡；
-        // 安全区外露出的背景色由 WebView.swift 里的 syncBackground
-        // 动态同步为网页背景色，因此不会出现黑边。
-        GeminiWebView()
+        ZStack {
+            // 兜底底色：与网页安全区外露区域一致，避免任何缝隙
+            Color(.systemBackground)
+                .ignoresSafeArea()
+
+            // WebView 只占安全区，顶部不会被状态栏遮挡；
+            // 安全区外颜色由 WebView.swift 的 syncBackground 同步
+            GeminiWebView(onLoadingChanged: { isLoading = $0 })
+
+            // 加载指示：替代白屏，弱化等待焦虑
+            if isLoading {
+                ProgressView()
+                    .progressViewStyle(.circular)
+                    .padding(20)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16))
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: isLoading)
     }
 }

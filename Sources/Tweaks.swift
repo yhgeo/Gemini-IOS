@@ -1,7 +1,10 @@
 import Foundation
 
-/// 页面注入层：CSS 负责静态样式，JS 负责结构兜底（Google 类名混淆，纯选择器不可靠）。
-/// 铁律：不改网页祖先链的尺寸属性，只做"加包装层"和"局部样式"，避免布局塌陷。
+/// 页面注入层。铁律（血泪教训）：
+/// 1. 只改 CSS 属性，绝不移动 / 重排网页节点 —— 搬动 mjx-container 会破坏 Angular 渲染树，整页白屏
+/// 2. 不碰祖先链尺寸属性 —— 批量清 min-height 会让主列塌陷，键盘弹出后黑屏
+/// 3. 不在首屏渲染前介入 —— 延迟 1.5s，且只扫最新一条回答
+/// 4. 全程 try/catch，连续异常自动自我禁用，宁可少优化也不能白屏
 enum Tweaks {
 
     // MARK: - UA 标识
@@ -35,34 +38,27 @@ enum Tweaks {
         overscroll-behavior: none;
     }
 
-    /* ===== 1. 代码块 / 表格：块级元素，横向滚动无副作用 ===== */
-    pre,
-    table,
-    code-block,
-    .code-block {
+    /* ===== 1. 超宽公式：只加 class，display:block + 横向滚动 =====
+       高度随内容，overflow-y 不设 hidden，根号横线不会被裁 */
+    .gw-math-scroll {
+        display: block !important;
         max-width: 100% !important;
         overflow-x: auto !important;
         -webkit-overflow-scrolling: touch !important;
     }
 
-    /* ===== 2. 公式：绝不裁剪 =====
-       上一版用 overflow-y: hidden 导致根号横线被切掉变空白，
-       这里只限宽度；超宽公式由 JS 包一层 .gw-hscroll 横向滑动 */
-    mjx-container,
-    math {
-        max-width: 100% !important;
-    }
-    .gw-hscroll {
+    /* ===== 2. 代码块 / 表格 ===== */
+    .gw-block-scroll {
         max-width: 100% !important;
         overflow-x: auto !important;
         -webkit-overflow-scrolling: touch !important;
     }
-    .gw-hscroll::-webkit-scrollbar {
+    .gw-math-scroll::-webkit-scrollbar,
+    .gw-block-scroll::-webkit-scrollbar {
         display: none;
     }
 
-    /* ===== 3. 输入框：只压编辑器自身，不动祖先布局 =====
-       上一版清祖先 min-height 导致键盘弹出后整列塌陷、页面全黑 */
+    /* ===== 3. 输入框：只压编辑器自身 ===== */
     rich-textarea .ql-editor,
     .text-input-field .ql-editor {
         min-height: 24px !important;
@@ -103,51 +99,46 @@ enum Tweaks {
     }
     """
 
-    // MARK: - 运行时脚本
+    // MARK: - 运行时脚本（只打标记，不动结构）
 
-    /// 职责：
-    /// 1) 超宽块级公式包一层横向滚动容器（不裁剪、不破坏行内公式）
-    /// 2) 代码块 / 表格开启横向滚动
-    /// 3) 观察器只扫最新一条回答，700ms 防抖，避免流式输出时反复全量扫描
     private static let js: String = """
     (function () {
         'use strict';
         if (window.__gwTweaksRunning) return;
         window.__gwTweaksRunning = true;
 
-        var SCROLL_CLASS = 'gw-hscroll';
-        var SAFE_PARENTS = { DIV: 1, SECTION: 1, BODY: 1, 'MODEL-RESPONSE': 1, 'MESSAGE-CONTENT': 1 };
+        var MATH_CLASS = 'gw-math-scroll';
+        var BLOCK_CLASS = 'gw-block-scroll';
+        var errors = 0;
 
-        function canWrap(el) {
-            var p = el.parentElement;
-            if (!p || p.classList.contains(SCROLL_CLASS)) return false;
-            return !!SAFE_PARENTS[p.tagName];
+        function safe(fn) {
+            try {
+                fn();
+            } catch (e) {
+                errors += 1;
+                if (errors > 3) window.__gwTweaksRunning = false;
+            }
         }
 
-        function isWide(el) {
+        function markLatestReply() {
+            var msgs = document.querySelectorAll('model-response');
+            if (!msgs.length) return;
+            var root = msgs[msgs.length - 1];
             var vw = document.documentElement.clientWidth || 375;
-            if (el.scrollWidth > el.clientWidth + 2) return true;
-            return el.getBoundingClientRect().width > vw - 6;
-        }
 
-        function wrap(el) {
-            var box = document.createElement('div');
-            box.className = SCROLL_CLASS;
-            el.parentNode.insertBefore(box, el);
-            box.appendChild(el);
-        }
-
-        function scan(scope) {
-            var root = scope || document;
             var maths = root.querySelectorAll('mjx-container, math');
             for (var i = 0; i < maths.length; i++) {
                 var el = maths[i];
-                if (canWrap(el) && isWide(el)) wrap(el);
+                if (el.classList.contains(MATH_CLASS)) continue;
+                if (el.scrollWidth > el.clientWidth + 2 ||
+                    el.getBoundingClientRect().width > vw - 6) {
+                    el.classList.add(MATH_CLASS);
+                }
             }
+
             var blocks = root.querySelectorAll('pre, table, code-block');
             for (var j = 0; j < blocks.length; j++) {
-                blocks[j].style.overflowX = 'auto';
-                blocks[j].style.webkitOverflowScrolling = 'touch';
+                blocks[j].classList.add(BLOCK_CLASS);
             }
         }
 
@@ -156,30 +147,23 @@ enum Tweaks {
             if (pending) return;
             pending = setTimeout(function () {
                 pending = null;
-                try {
-                    var msgs = document.querySelectorAll('model-response');
-                    scan(msgs.length ? msgs[msgs.length - 1] : null);
-                } catch (e) {}
-            }, 700);
+                safe(markLatestReply);
+            }, 800);
         }
 
         function boot() {
-            scan();
+            safe(markLatestReply);
             var mo = new MutationObserver(schedule);
             mo.observe(document.body, { childList: true, subtree: true });
             window.addEventListener('resize', schedule, { passive: true });
-            window.addEventListener('orientationchange', schedule, { passive: true });
         }
 
-        if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', boot);
-        } else {
-            boot();
-        }
+        // 等 Gemini 首屏渲染完成再介入，避免干扰框架启动
+        setTimeout(function () { safe(boot); }, 1500);
     })();
     """
 
-    /// 完整注入脚本：挂 CSS + 执行 JS
+    /// 完整注入脚本：挂 CSS + 延迟执行 JS
     static var userScriptSource: String {
         let cssJSON = String(
             data: (try? JSONEncoder().encode(css)) ?? Data("".utf8),
@@ -190,9 +174,11 @@ enum Tweaks {
         (function() {
             if (window.__geminiWebPatched) return;
             window.__geminiWebPatched = true;
-            var style = document.createElement('style');
-            style.textContent = \(cssJSON);
-            (document.head || document.documentElement).appendChild(style);
+            try {
+                var style = document.createElement('style');
+                style.textContent = \(cssJSON);
+                (document.head || document.documentElement).appendChild(style);
+            } catch (e) {}
 
             \(js)
         })();
