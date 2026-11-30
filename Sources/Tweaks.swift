@@ -3,8 +3,9 @@ import Foundation
 /// 页面注入层。铁律（血泪教训）：
 /// 1. 只改 CSS 属性，绝不移动 / 重排网页节点 —— 搬动 mjx-container 会破坏 Angular 渲染树，整页白屏
 /// 2. 不碰祖先链尺寸属性 —— 批量清 min-height 会让主列塌陷，键盘弹出后黑屏
-/// 3. 不在首屏渲染前介入 —— 延迟 1.5s，且只扫最新一条回答
-/// 4. 全程 try/catch，连续异常自动自我禁用，宁可少优化也不能白屏
+/// 3. 公式元素本身绝不设 overflow —— 一旦设了横向滚动，纵向会被强制成 auto，根号横线又被裁掉
+/// 4. 不在首屏渲染前介入 —— 延迟 1.5s，且只扫最新一条回答
+/// 5. 全程 try/catch，连续异常自动自我禁用，宁可少优化也不能白屏
 enum Tweaks {
 
     // MARK: - UA 标识
@@ -36,29 +37,53 @@ enum Tweaks {
     static let css: String = """
     html {
         overscroll-behavior: none;
+        -webkit-text-size-adjust: 100%;
     }
 
-    /* ===== 1. 超宽公式：只加 class，display:block + 横向滚动 =====
-       高度随内容，overflow-y 不设 hidden，根号横线不会被裁 */
-    .gw-math-scroll {
-        display: block !important;
-        max-width: 100% !important;
-        overflow-x: auto !important;
-        -webkit-overflow-scrolling: touch !important;
+    /* ===== 1. 公式：只解裁切，绝不加 overflow =====
+       overflow-x: auto 会让 overflow-y 退化为 auto，根号横线被裁成空白 */
+    mjx-container,
+    math,
+    .katex,
+    [class*="math"],
+    [class*="equation"],
+    [class*="formula"],
+    [class*="latex"] {
+        overflow: visible !important;
+        max-height: none !important;
+        max-width: none !important;
+        -webkit-text-size-adjust: 100%;
     }
 
-    /* ===== 2. 代码块 / 表格 ===== */
-    .gw-block-scroll {
-        max-width: 100% !important;
+    /* ===== 2. 滚动职责交给消息容器：整条回答可横向拖动 =====
+       文字仍在容器宽度内换行，只有不可断行的公式/代码会溢出并触发横向滚动 */
+    model-response,
+    message-content,
+    .markdown,
+    .response-container {
         overflow-x: auto !important;
+        overflow-y: visible !important;
+        max-width: 100% !important;
         -webkit-overflow-scrolling: touch !important;
     }
-    .gw-math-scroll::-webkit-scrollbar,
-    .gw-block-scroll::-webkit-scrollbar {
+    model-response::-webkit-scrollbar,
+    message-content::-webkit-scrollbar,
+    .markdown::-webkit-scrollbar,
+    .response-container::-webkit-scrollbar {
         display: none;
     }
 
-    /* ===== 3. 输入框：只压编辑器自身 ===== */
+    /* ===== 3. 代码块 / 表格 ===== */
+    pre,
+    table,
+    code-block,
+    .code-block {
+        max-width: 100% !important;
+        overflow-x: auto !important;
+        -webkit-overflow-scrolling: touch !important;
+    }
+
+    /* ===== 4. 输入框：只压编辑器自身 ===== */
     rich-textarea .ql-editor,
     .text-input-field .ql-editor {
         min-height: 24px !important;
@@ -66,7 +91,7 @@ enum Tweaks {
         padding-bottom: 6px !important;
     }
 
-    /* ===== 4. 正文排版 ===== */
+    /* ===== 5. 正文排版 ===== */
     model-response,
     message-content,
     .response-container,
@@ -99,6 +124,43 @@ enum Tweaks {
     }
     """
 
+    // MARK: - 禁止页面缩放（documentStart 注入）
+
+    /// 双保险：改 viewport meta + 拦截多点手势。
+    /// WKWebView 对 user-scalable=no 支持不稳定，手势拦截是兜底。
+    static let viewportLockScript: String = """
+    (function () {
+        function lockViewport() {
+            try {
+                var metas = document.querySelectorAll('meta[name="viewport"]');
+                for (var i = 0; i < metas.length; i++) {
+                    metas[i].setAttribute('content',
+                        'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no');
+                }
+                if (!metas.length) {
+                    var m = document.createElement('meta');
+                    m.name = 'viewport';
+                    m.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
+                    (document.head || document.documentElement).appendChild(m);
+                }
+            } catch (e) {}
+        }
+
+        lockViewport();
+        document.addEventListener('DOMContentLoaded', lockViewport);
+
+        // 拦截双指缩放（WebKit 的 gesture 事件）
+        ['gesturestart', 'gesturechange', 'gestureend'].forEach(function (name) {
+            document.addEventListener(name, function (e) { e.preventDefault(); }, { passive: false });
+        });
+
+        // 兜底：多点触摸直接阻断
+        document.addEventListener('touchmove', function (e) {
+            if (e.touches && e.touches.length > 1) e.preventDefault();
+        }, { passive: false });
+    })();
+    """
+
     // MARK: - 运行时脚本（只打标记，不动结构）
 
     private static let js: String = """
@@ -107,7 +169,6 @@ enum Tweaks {
         if (window.__gwTweaksRunning) return;
         window.__gwTweaksRunning = true;
 
-        var MATH_CLASS = 'gw-math-scroll';
         var BLOCK_CLASS = 'gw-block-scroll';
         var errors = 0;
 
@@ -124,18 +185,8 @@ enum Tweaks {
             var msgs = document.querySelectorAll('model-response');
             if (!msgs.length) return;
             var root = msgs[msgs.length - 1];
-            var vw = document.documentElement.clientWidth || 375;
 
-            var maths = root.querySelectorAll('mjx-container, math');
-            for (var i = 0; i < maths.length; i++) {
-                var el = maths[i];
-                if (el.classList.contains(MATH_CLASS)) continue;
-                if (el.scrollWidth > el.clientWidth + 2 ||
-                    el.getBoundingClientRect().width > vw - 6) {
-                    el.classList.add(MATH_CLASS);
-                }
-            }
-
+            // 只给代码块/表格开横向滚动；公式不碰（滚动由消息容器承担）
             var blocks = root.querySelectorAll('pre, table, code-block');
             for (var j = 0; j < blocks.length; j++) {
                 blocks[j].classList.add(BLOCK_CLASS);

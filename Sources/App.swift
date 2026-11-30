@@ -34,5 +34,9 @@ struct ContentView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: isLoading)
+        // 键盘不改变 WebView 高度：
+        // 弹出时不再挤压页面（消除会话跳动），收起时不再重排（消除缩放闪动）。
+        // 输入框跟随由网页自身的 visualViewport 处理，与 Safari 行为一致。
+        .ignoresSafeArea(.keyboard, edges: .bottom)
     }
 }

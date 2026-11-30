@@ -24,6 +24,14 @@ struct GeminiWebView: UIViewRepresentable {
         )
         config.userContentController.addUserScript(script)
 
+        // 禁止页面缩放：尽早锁定 viewport + 拦截手势
+        let viewportLock = WKUserScript(
+            source: Tweaks.viewportLockScript,
+            injectionTime: .atDocumentStart,
+            forMainFrameOnly: true
+        )
+        config.userContentController.addUserScript(viewportLock)
+
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.allowsBackForwardNavigationGestures = true   // 侧滑返回
 

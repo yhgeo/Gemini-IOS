@@ -5,7 +5,7 @@ iPhone 13 / iOS 16.6.1 + 巨魔（TrollStore）环境下的 Gemini 使用方案�
 - **主线**：SwiftUI + WKWebView 封装 `gemini.google.com`，云端编译为 `.tipa`，巨魔安装
 - **备选**：给官方 IPA 打 `MinimumOSVersion` 补丁，直接装最新版官方 App（见文末）
 
-当前版本：**1.3.1**（build 6）
+当前版本：**1.4.0**（build 7）
 
 ---
 
