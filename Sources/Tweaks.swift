@@ -152,6 +152,18 @@ enum Tweaks {
         }
     }
 
+    /* ===== 4.02 输入区渐变遮罩（实测类名 input-gradient-overlay）=====
+       这层遮罩在首帧就画出来，靠 JS 清理会闪一下；这里直接按类名关掉 */
+    .input-gradient-overlay,
+    .input-gradient-overlay::before,
+    .input-gradient-overlay::after,
+    input-container {
+        background-image: none !important;
+        -webkit-mask-image: none !important;
+        mask-image: none !important;
+        box-shadow: none !important;
+    }
+
     /* ===== 4.03 去掉底部渐变遮罩 =====
        Gemini 在输入区上方铺了一层 linear-gradient 做可读性遮罩，
        深色下就是那条"渐变黑"。输入区本身已有底色，遮罩可以不要 */
@@ -170,6 +182,7 @@ enum Tweaks {
        这里用 env() 把输入区抬到 Home 指示条上方，避免被遮挡 */
     .input-area-container,
     div:has(> .simplified-input-area) {
+        padding-top: 4px !important;
         padding-bottom: calc(6px + env(safe-area-inset-bottom, 0px)) !important;
     }
 

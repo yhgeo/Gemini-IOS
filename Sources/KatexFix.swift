@@ -96,15 +96,32 @@ enum KatexFix {
             } catch (e) {}
         }
 
+        var lastMathCount = -1;
+
         function run() {
             cleanBottom();
+
+            // 节点数量没变就跳过公式扫描（流式输出时避免重复遍历）
             var nodes = document.querySelectorAll('[data-math]');
+            if (nodes.length === lastMathCount) return;
+            lastMathCount = nodes.length;
+
             for (var i = 0; i < nodes.length; i++) {
                 if (needsFix(nodes[i])) render(nodes[i]);
             }
         }
 
-        // 等首屏渲染稳定
+        // 渐变遮罩必须尽早清：首帧 + 多次追赶，避免打开会话闪一下
+        var early = [0, 60, 150, 350, 700, 1200];
+        for (var e = 0; e < early.length; e++) {
+            (function (delay) {
+                setTimeout(function () {
+                    try { cleanBottom(); } catch (err) {}
+                }, delay);
+            })(early[e]);
+        }
+
+        // 公式重渲染等布局稳定后再做
         setTimeout(run, 1800);
 
         var pending = null;
