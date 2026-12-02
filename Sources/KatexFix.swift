@@ -50,26 +50,48 @@ enum KatexFix {
             } catch (e) {}
         }
 
-        // 清理底部渐变遮罩 + 钉住深灰底色
+        // 清理底部渐变 + 钉住深灰底色
         function cleanBottom() {
             try {
-                var vh = window.innerHeight || 800;
                 var vw = window.innerWidth || 390;
-                var nodes = document.querySelectorAll('div, section, aside, footer');
-                for (var i = 0; i < nodes.length; i++) {
-                    var el = nodes[i];
+                var vh = window.innerHeight || 800;
+
+                // 1) 从底部取点向上逐层清掉带渐变的背景层
+                //    （不再按高度过滤：页面背景层是全高的，旧逻辑会漏掉）
+                var points = [[vw / 2, vh - 20], [vw / 2, vh - 90], [vw / 2, vh - 180]];
+                for (var p = 0; p < points.length; p++) {
+                    var node = document.elementFromPoint(points[p][0], points[p][1]);
+                    for (var k = 0; k < 8 && node; k++) {
+                        var cs = getComputedStyle(node);
+                        if (cs.backgroundImage && cs.backgroundImage.indexOf('gradient') >= 0) {
+                            node.style.backgroundImage = 'none';
+                        }
+                        node = node.parentElement;
+                    }
+                }
+
+                // 2) 视口底部附近的窄条遮罩（原逻辑保留，范围放宽到 400px 高）
+                var bars = document.querySelectorAll('div, section, aside, footer');
+                for (var i = 0; i < bars.length; i++) {
+                    var el = bars[i];
                     var r = el.getBoundingClientRect();
-                    if (r.height > 300 || r.width < vw * 0.7) continue;
-                    if (r.bottom < vh - 260) continue;
-                    var cs = getComputedStyle(el);
-                    if (cs.backgroundImage && cs.backgroundImage.indexOf('gradient') >= 0) {
+                    if (r.height > 400 || r.width < vw * 0.7) continue;
+                    if (r.bottom < vh - 300) continue;
+                    var bcs = getComputedStyle(el);
+                    if (bcs.backgroundImage && bcs.backgroundImage.indexOf('gradient') >= 0) {
                         el.style.backgroundImage = 'none';
                     }
                 }
+
+                // 3) 深色下把根底色钉成深灰
                 var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
                 if (dark) {
+                    document.documentElement.style.backgroundImage = 'none';
                     document.documentElement.style.backgroundColor = '#1b1c1d';
-                    if (document.body) document.body.style.backgroundColor = '#1b1c1d';
+                    if (document.body) {
+                        document.body.style.backgroundImage = 'none';
+                        document.body.style.backgroundColor = '#1b1c1d';
+                    }
                 }
             } catch (e) {}
         }

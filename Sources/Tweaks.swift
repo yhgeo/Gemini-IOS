@@ -136,11 +136,19 @@ enum Tweaks {
         padding: 4px 0 !important;
     }
 
-    /* ===== 4.0 背景：深色下改用便于阅读的深灰，不用纯黑 ===== */
+    /* ===== 4.0 背景：深色下压平成纯深灰 =====
+       Gemini 首页背景是一层 background-image 渐变（顶部亮、底部渐黑），
+       只改 background-color 压不住，必须同时清 background-image；
+       伪元素上的渐变也一并清掉 */
     @media (prefers-color-scheme: dark) {
         html,
         body {
             background-color: #1b1c1d !important;
+            background-image: none !important;
+        }
+        body::before,
+        body::after {
+            background-image: none !important;
         }
     }
 
@@ -359,6 +367,31 @@ enum Tweaks {
                 });
             }
         }
+
+        // 底部元素栈：定位渐变来源（背景层通常全高，需单独采样）
+        try {
+            var bvw = document.documentElement.clientWidth || 390;
+            var bvh = window.innerHeight || 800;
+            var pts = [[bvw / 2, bvh - 20], [bvw / 2, bvh - 90], [bvw / 2, bvh - 180]];
+            out.bottomStack = [];
+            for (var q = 0; q < pts.length; q++) {
+                var node = document.elementFromPoint(pts[q][0], pts[q][1]);
+                var layer = [];
+                for (var k2 = 0; k2 < 5 && node; k2++) {
+                    var cs2 = getComputedStyle(node);
+                    layer.push({
+                        tag: node.tagName,
+                        cls: cls(node),
+                        rect: rect(node),
+                        bgColor: cs2.backgroundColor,
+                        bgImage: (cs2.backgroundImage || '').slice(0, 70),
+                        opacity: cs2.opacity
+                    });
+                    node = node.parentElement;
+                }
+                out.bottomStack.push(layer);
+            }
+        } catch (e) {}
 
         // 输入框 DOM：用于精确定位（class 名混淆，需实测）
         try {
