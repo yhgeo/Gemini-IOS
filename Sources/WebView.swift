@@ -54,6 +54,12 @@ struct GeminiWebView: UIViewRepresentable {
         // 这是"启动屏已深色、打开仍白闪一下"的真正来源。
         webView.isOpaque = false
         webView.scrollView.backgroundColor = .clear
+        // 关键：关闭 UIKit 的自动安全区内缩。
+        // 默认行为会给滚动视图加 contentInset，页面布局视口随之变矮，
+        // 底部安全区就成了"没有内容、只剩底色"的死区（可视面积实际变小）。
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.contentInset = .zero
+        webView.scrollView.scrollIndicatorInsets = .zero
 
         // 启动底色固定深色（#131314），开屏不再白闪；
         // 页面加载完成后由 syncBackground 校准为真实颜色
