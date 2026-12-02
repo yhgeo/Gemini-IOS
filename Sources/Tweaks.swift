@@ -144,6 +144,19 @@ enum Tweaks {
         }
     }
 
+    /* ===== 4.03 去掉底部渐变遮罩 =====
+       Gemini 在输入区上方铺了一层 linear-gradient 做可读性遮罩，
+       深色下就是那条"渐变黑"。输入区本身已有底色，遮罩可以不要 */
+    .input-area-container,
+    .input-area-container::before,
+    .input-area-container::after,
+    .input-area,
+    .input-area::before,
+    .input-area::after {
+        background-image: none !important;
+        box-shadow: none !important;
+    }
+
     /* ===== 4.05 底部安全区 =====
        viewport-fit=cover 后页面背景铺满屏底（消除渐变色差带），
        这里用 env() 把输入区抬到 Home 指示条上方，避免被遮挡 */

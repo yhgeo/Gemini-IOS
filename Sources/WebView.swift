@@ -197,13 +197,24 @@ struct GeminiWebView: UIViewRepresentable {
                 guard let webView,
                       let css = result as? String,
                       let color = Self.color(fromCSSColor: css) else { return }
-                webView.backgroundColor = color
-                Self.keyWindow()?.backgroundColor = color
-                self.onBackgroundChanged(color)
+                // 近黑钳制为深灰：避免安全区露出纯黑块（用户明确不要纯黑）
+                let safe = Self.clampNearBlack(color)
+                webView.backgroundColor = safe
+                Self.keyWindow()?.backgroundColor = safe
+                self.onBackgroundChanged(safe)
                 if #available(iOS 15.0, *) {
                     webView.underPageBackgroundColor = color
                 }
             }
+        }
+
+        /// 亮度低于 8% 的近黑一律换成 #1B1C1D，避免出现纯黑条带
+        static func clampNearBlack(_ color: UIColor) -> UIColor {
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 1
+            guard color.getRed(&r, green: &g, blue: &b, alpha: &a) else { return color }
+            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b
+            guard luma < 0.08 else { return color }
+            return UIColor(red: 27 / 255.0, green: 28 / 255.0, blue: 29 / 255.0, alpha: 1)
         }
 
         /// Gemini 默认底色：深色 #131314，浅色纯白

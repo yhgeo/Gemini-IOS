@@ -50,7 +50,32 @@ enum KatexFix {
             } catch (e) {}
         }
 
+        // 清理底部渐变遮罩 + 钉住深灰底色
+        function cleanBottom() {
+            try {
+                var vh = window.innerHeight || 800;
+                var vw = window.innerWidth || 390;
+                var nodes = document.querySelectorAll('div, section, aside, footer');
+                for (var i = 0; i < nodes.length; i++) {
+                    var el = nodes[i];
+                    var r = el.getBoundingClientRect();
+                    if (r.height > 300 || r.width < vw * 0.7) continue;
+                    if (r.bottom < vh - 260) continue;
+                    var cs = getComputedStyle(el);
+                    if (cs.backgroundImage && cs.backgroundImage.indexOf('gradient') >= 0) {
+                        el.style.backgroundImage = 'none';
+                    }
+                }
+                var dark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                if (dark) {
+                    document.documentElement.style.backgroundColor = '#1b1c1d';
+                    if (document.body) document.body.style.backgroundColor = '#1b1c1d';
+                }
+            } catch (e) {}
+        }
+
         function run() {
+            cleanBottom();
             var nodes = document.querySelectorAll('[data-math]');
             for (var i = 0; i < nodes.length; i++) {
                 if (needsFix(nodes[i])) render(nodes[i]);
