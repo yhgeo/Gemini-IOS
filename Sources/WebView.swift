@@ -118,7 +118,7 @@ struct GeminiWebView: UIViewRepresentable {
             webView?.reload()
         }
 
-        // MARK: - 诊断（双指轻点）
+        // MARK: - 诊断（双指轻点 → 导出 JSON 文件）
 
         @objc func handleDiagnosticTap(_ recognizer: UITapGestureRecognizer) {
             guard let webView else { return }
@@ -127,33 +127,45 @@ struct GeminiWebView: UIViewRepresentable {
                 if let result = result as? String {
                     text = result
                 } else {
-                    text = "诊断脚本无返回：\(error?.localizedDescription ?? "unknown")"
+                    text = "{\"error\":\"\(error?.localizedDescription ?? "unknown")\"}"
                 }
-                UIPasteboard.general.string = text
-                self?.presentDiagnostic(text)
+                self?.exportDiagnostic(text)
             }
         }
 
-        private func presentDiagnostic(_ text: String) {
-            let vc = UIAlertController(
-                title: "诊断信息已复制到剪贴板",
-                message: String(text.prefix(700)),
-                preferredStyle: .alert
-            )
-            vc.addAction(UIAlertAction(title: "切桌面 UA 重载", style: .default) { [weak self] _ in
-                self?.switchUserAgent(Tweaks.desktopUA)
-            })
-            vc.addAction(UIAlertAction(title: "切回 iPad UA 重载", style: .default) { [weak self] _ in
-                self?.switchUserAgent(Tweaks.iPadUA)
-            })
-            vc.addAction(UIAlertAction(title: "关闭", style: .cancel))
-            present(vc)
+        /// 写入 App 沙盒 Documents（Files App 可见），并弹出系统分享面板
+        private func exportDiagnostic(_ text: String) {
+            let formatter = DateFormatter()
+            formatter.dateFormat = "yyyyMMdd-HHmmss"
+            let name = "GeminiDiag-\(formatter.string(from: Date())).json"
+
+            let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            let url = docs.appendingPathComponent(name)
+
+            do {
+                try text.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+                try? text.write(to: tmp, atomically: true, encoding: .utf8)
+                shareFile(tmp)
+                return
+            }
+            shareFile(url)
         }
 
-        private func switchUserAgent(_ ua: String) {
-            guard let webView else { return }
-            webView.customUserAgent = ua
-            webView.reload()
+        private func shareFile(_ url: URL) {
+            let vc = UIActivityViewController(activityItems: [url], applicationActivities: nil)
+            if let pop = vc.popoverPresentationController {
+                pop.sourceView = webView
+                pop.sourceRect = CGRect(
+                    x: (webView?.bounds.midX ?? 0),
+                    y: (webView?.bounds.midY ?? 0),
+                    width: 1,
+                    height: 1
+                )
+                pop.permittedArrowDirections = []
+            }
+            presentController(vc)
         }
 
         // MARK: - NavigationDelegate
@@ -316,6 +328,14 @@ struct GeminiWebView: UIViewRepresentable {
         }
 
         // MARK: - Private
+
+        private func presentController(_ vc: UIViewController) {
+            var top = Self.rootViewController
+            while let presented = top?.presentedViewController {
+                top = presented
+            }
+            top?.present(vc, animated: true)
+        }
 
         private func present(_ alert: UIAlertController) {
             var top = Self.rootViewController

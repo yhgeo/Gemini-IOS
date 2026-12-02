@@ -20,12 +20,14 @@ targets:
       path: Support/GeminiWeb-Info.plist
       properties:
         CFBundleDisplayName: Gemini Web
-        CFBundleShortVersionString: "1.7.6"
-        CFBundleVersion: "17"
+        CFBundleShortVersionString: "1.7.7"
+        CFBundleVersion: "18"
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIStatusBarStyle: UIStatusBarStyleLightContent
         UIViewControllerBasedStatusBarAppearance: false
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
