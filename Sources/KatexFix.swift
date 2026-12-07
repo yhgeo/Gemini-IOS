@@ -136,10 +136,43 @@ enum KatexFix {
             } catch (e) {}
         }
 
+        // 裸 .katex-error 节点：没有 data-math 祖先，文本本身就是 TeX。
+        // 直接读文本、原地重渲染，并去掉红色报错样式。
+        function fixErrorNodes() {
+            var errs = document.querySelectorAll('.katex-error');
+            for (var i = 0; i < errs.length; i++) {
+                var e = errs[i];
+                if (e.closest('[data-math]')) continue;      // 有容器的走主流程
+                var tries = parseInt(e.dataset.gwErrTry || '0', 10);
+                if (tries >= 3) continue;
+
+                var tex = (e.textContent || '').trim();
+                if (!tex || tex.length < 2) continue;
+                e.dataset.gwErrTry = String(tries + 1);
+
+                var wide = e.getBoundingClientRect().width >
+                           (window.innerWidth || 390) * 0.6;
+                try {
+                    window.katex.render(sanitize(tex), e, {
+                        displayMode: wide,
+                        throwOnError: false,
+                        output: 'html',
+                        strict: false
+                    });
+                } catch (err) { continue; }
+
+                if (!e.querySelector('.katex-error')) {
+                    e.classList.remove('katex-error');
+                    e.style.color = 'inherit';
+                }
+            }
+        }
+
         var lastMathCount = -1;
 
         function run() {
             cleanBottom();
+            fixErrorNodes();
 
             // 节点数量没变就跳过公式扫描（流式输出时避免重复遍历）
             var nodes = document.querySelectorAll('[data-math]');
@@ -156,7 +189,7 @@ enum KatexFix {
         for (var e = 0; e < early.length; e++) {
             (function (delay) {
                 setTimeout(function () {
-                    try { cleanBottom(); } catch (err) {}
+                    try { cleanBottom(); fixErrorNodes(); } catch (err) {}
                 }, delay);
             })(early[e]);
         }

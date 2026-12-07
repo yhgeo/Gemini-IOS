@@ -390,6 +390,8 @@ enum Tweaks {
                 out.errorText = (errNode.textContent || '').slice(0, 200);
                 out.errorTry = host ? (host.dataset.gwTry || '0') : null;
                 out.errorSan = host ? (host.dataset.gwSan || '-') : null;
+                out.errorHost = host ? 'has-data-math' : 'bare';
+                out.errorParent = errNode.parentElement ? (errNode.parentElement.tagName + '.' + cls(errNode.parentElement)) : '-';
             }
         } catch (e) {}
 
