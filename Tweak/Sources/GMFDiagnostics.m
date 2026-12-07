@@ -385,85 +385,105 @@ static BOOL GMFWriteJSON(NSDictionary *report, NSString *path) {
 /* ------------------------------------------------------------------ */
 #pragma mark - 导出
 
-static void GMFPresentFile(NSString *path) {
+static NSDictionary *GMFLiveSections(NSArray *tree) {
+    NSMutableDictionary *r = [NSMutableDictionary dictionary];
+    @try {
+        [r addEntriesFromDictionary:GMFEnvSection()];
+        r[@"hooks"] = GMFHookStatus();
+        r[@"counters"] = GMFCounterSnapshot();
+
+        NSArray *ev = GMFEventSnapshot();
+        if (ev.count > 80) ev = [ev subarrayWithRange:NSMakeRange(ev.count - 80, 80)];
+        r[@"events"] = ev;
+
+        r[@"fontProbe"] = GMFFontSection();
+        r[@"prefs"] = GMFPrefsSection();
+        r[@"classes"] = GMFKnownClassDump();
+        r[@"mathClassNames"] = GMFMathClassNames();
+        if (tree) r[@"viewTree"] = tree;
+    } @catch (NSException *e) {
+        r[@"error"] = e.reason ?: @"sections";
+    }
+    return r;
+}
+
+/// 常驻心跳：不需要手势，App 里只要发生过公式处理就会自动更新 gmf-live.json
+static NSDictionary *gLastCounters = nil;
+
+static void GMFWriteLive(void) {
+    @autoreleasepool {
+        NSDictionary *counters = GMFCounterSnapshot();
+        if (gLastCounters && [gLastCounters isEqualToDictionary:counters]) return;
+        gLastCounters = counters;
+        GMFProgress("live");
+
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            @autoreleasepool {
+                NSDictionary *r = GMFLiveSections(nil);
+                NSString *p = [GMFDocsPath() stringByAppendingPathComponent:@"gmf-live.json"];
+                BOOL ok = GMFWriteJSON(r, p);
+                GMFProgress(ok ? "live-written" : "live-failed");
+            }
+        });
+    }
+}
+
+void GMFStartAutoReport(void) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        GMFWriteLive();
+        [NSTimer scheduledTimerWithTimeInterval:10.0
+                                        repeats:YES
+                                          block:^(NSTimer *t) { GMFWriteLive(); }];
+    });
+}
+
+static void GMFShowAlert(NSString *path) {
     @try {
         UIViewController *vc = GMFTopViewController();
-        if (!vc) { NSLog(@"[GMF] no top VC"); gInDiagnostics = NO; return; }
-        if (vc.presentedViewController) {
-            NSLog(@"[GMF] 已有弹窗，文件在: %@", path);
-            gInDiagnostics = NO;
-            return;
-        }
-        NSURL *url = [NSURL fileURLWithPath:path];
-        UIActivityViewController *sheet =
-            [[UIActivityViewController alloc] initWithActivityItems:@[url]
-                                              applicationActivities:nil];
-        if (sheet.popoverPresentationController) {
-            sheet.popoverPresentationController.sourceView = vc.view;
-            sheet.popoverPresentationController.sourceRect =
-                CGRectMake(vc.view.bounds.size.width / 2, vc.view.bounds.size.height / 2, 1, 1);
-        }
-        [vc presentViewController:sheet animated:YES completion:^{
-            gInDiagnostics = NO;
-        }];
+        if (!vc) { NSLog(@"[GMF] no top VC, file: %@", path); return; }
+
+        @try {
+            UIPasteboard *pb = [UIPasteboard generalPasteboard];
+            pb.string = path;
+        } @catch (NSException *e) {}
+
+        NSString *msg = [NSString stringWithFormat:
+                         @"文件 App → 我的 iPhone → Gemini\n%@\n\n路径已复制到剪贴板",
+                         [path lastPathComponent]];
+        UIAlertController *ac =
+            [UIAlertController alertControllerWithTitle:@"诊断已导出"
+                                                message:msg
+                                         preferredStyle:UIAlertControllerStyleAlert];
+        [ac addAction:[UIAlertAction actionWithTitle:@"好"
+                                               style:UIAlertActionStyleDefault
+                                             handler:nil]];
+        [vc presentViewController:ac animated:YES completion:nil];
     } @catch (NSException *e) {
-        NSLog(@"[GMF] present exception: %@", e.reason);
-        gInDiagnostics = NO;
+        NSLog(@"[GMF] alert exception: %@", e.reason);
     }
 }
 
 void GMFPresentDiagnostics(void) {
     if (gInDiagnostics) return;
     gInDiagnostics = YES;
-    GMFBump(@"diag.open");
-    GMFProgress("begin");
+    GMFProgress("gesture");
 
-    /* --- 主线程：只取快照，不反射、不写大文件 --- */
-    NSDictionary *env      = GMFEnvSection();
-    NSDictionary *hooks    = GMFHookStatus();
-    NSDictionary *counters = GMFCounterSnapshot();
-    NSArray      *events   = GMFEventSnapshot();
-    NSDictionary *font     = GMFFontSection();
-
+    /* 主线程只抓一份视图树，其余全在后台 */
     NSMutableArray *tree = [NSMutableArray array];
     GMFWalkView(GMFKeyWindow(), 0, tree);
-    GMFProgress("main-snapshot");
+    GMFProgress("tree");
 
-    /* lite 先落盘：后面任何一步炸了都有东西可看 */
-    NSString *litePath = GMFFilePath(@"gmf-diag-lite");
-    NSMutableDictionary *lite = [NSMutableDictionary dictionary];
-    [lite addEntriesFromDictionary:env];
-    lite[@"hooks"] = hooks;
-    lite[@"counters"] = counters;
-    lite[@"events"] = events;
-    lite[@"fontProbe"] = font;
-    GMFWriteJSON(lite, litePath);
-    GMFProgress("lite-written");
-
-    /* --- 后台：反射 + 全量 JSON --- */
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         @autoreleasepool {
-            GMFProgress("bg-start");
-
-            NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:lite];
-            r[@"viewTree"] = tree;
-
-            GMFProgress("prefs");
-            r[@"prefs"] = GMFPrefsSection();
-
-            GMFProgress("classes");
-            r[@"classes"] = GMFKnownClassDump();
-
-            GMFProgress("classnames");
-            r[@"mathClassNames"] = GMFMathClassNames();
-
-            GMFProgress("json");
-            NSString *fullPath = GMFFilePath(@"gmf-diag");
-            BOOL ok = GMFWriteJSON(r, fullPath);
-            GMFProgress(ok ? "full-written" : "full-write-failed");
+            NSDictionary *r = GMFLiveSections(tree);
+            NSString *p = GMFFilePath(@"gmf-diag");
+            BOOL ok = GMFWriteJSON(r, p);
+            GMFProgress(ok ? "diag-written" : "diag-failed");
 
             dispatch_async(dispatch_get_main_queue(), ^{
-                GMFPresentFile(ok ? fullPath : litePath);
+                GMFShowAlert(ok ? p : @"写入失败，见 Documents/gmf-diag-progress.log");
+                gInDiagnostics = NO;
             });
         }
     });
@@ -489,7 +509,7 @@ void GMFInstallExceptionHandler(void) {
 }
 
 /* ------------------------------------------------------------------ */
-#pragma mark - 手势（双指三击）
+#pragma mark - 手势（双指双击）
 
 @interface GMFDiagProxy : NSObject
 - (void)onDiagGesture:(UIGestureRecognizer *)g;
@@ -513,7 +533,6 @@ void GMFInstallDiagnosticGestures(void) {
         if (tries++ < 20) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ GMFInstallDiagnosticGestures(); });
-            return;
         }
         return;
     }
@@ -523,7 +542,7 @@ void GMFInstallDiagnosticGestures(void) {
     UITapGestureRecognizer *g =
         [[UITapGestureRecognizer alloc] initWithTarget:gProxy action:@selector(onDiagGesture:)];
     g.numberOfTouchesRequired = 2;
-    g.numberOfTapsRequired    = 3;
+    g.numberOfTapsRequired    = 2;
     g.cancelsTouchesInView = NO;
     [w addGestureRecognizer:g];
 

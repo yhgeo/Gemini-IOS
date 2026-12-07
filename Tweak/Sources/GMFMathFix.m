@@ -44,6 +44,7 @@ typedef id (*GMFBuildErrFn)(id, SEL, NSString *, NSError **);
 typedef void (*GMFSetLatexFn)(id, SEL, NSString *);
 typedef UIFont *(*GMFFontFn)(id, SEL, NSString *, CGFloat);
 typedef void (*GMFSetAttrFn)(id, SEL, NSAttributedString *);
+typedef void (*GMFSetTextFn)(id, SEL, NSString *);
 
 static GMFBuildFn     gOrigBuild     = NULL;
 static GMFBuildErrFn  gOrigBuildErr  = NULL;
@@ -51,9 +52,13 @@ static GMFSetLatexFn  gOrigSetLatex  = NULL;
 static GMFFontFn      gOrigFontName  = NULL;
 static GMFSetAttrFn   gOrigSetAttrLabel = NULL;
 static GMFSetAttrFn   gOrigSetAttrText  = NULL;
+static GMFSetAttrFn   gOrigSetAttrStorage = NULL;
+static GMFSetTextFn   gOrigSetTextLabel = NULL;
+static GMFSetTextFn   gOrigSetTextText  = NULL;
 
 static BOOL gHookBuilder = NO, gHookBuilderErr = NO, gHookLabel = NO;
 static BOOL gHookFont = NO, gHookAttrLabel = NO, gHookAttrText = NO;
+static BOOL gHookAttrStorage = NO, gHookTextLabel = NO, gHookTextText = NO;
 
 /* ------------------------------------------------------------------ */
 #pragma mark - 解析探针 + 重写缓存
@@ -369,14 +374,103 @@ static NSAttributedString *GMFSalvageText(NSAttributedString *attr, NSString *sr
     return out;
 }
 
+/* 重入保护：salvage 里会创建 MTMathUILabel 并渲染，任何一层回调进来都直接放过 */
+static BOOL gSalvageActive = NO;
+
+/// 抢救成功后，把单行标签放开，避免图片被行高裁掉
+static void GMFRelaxLabel(id self) {
+    @try {
+        if (![self isKindOfClass:[UILabel class]]) return;
+        UILabel *lab = (UILabel *)self;
+        if (lab.numberOfLines == 1) {
+            lab.numberOfLines = 0;
+            [lab invalidateIntrinsicContentSize];
+            [lab setNeedsLayout];
+        }
+    } @catch (NSException *e) {}
+}
+
 static void gmf_setAttributedText_Label(id self, SEL _cmd, NSAttributedString *s) {
-    NSAttributedString *o = GMFSalvageText(s, @"UILabel");
+    NSAttributedString *o = nil;
+    if (!gSalvageActive) {
+        gSalvageActive = YES;
+        o = GMFSalvageText(s, @"UILabel");
+        gSalvageActive = NO;
+    }
     if (gOrigSetAttrLabel) gOrigSetAttrLabel(self, _cmd, o ?: s);
+    if (o) GMFRelaxLabel(self);
 }
 
 static void gmf_setAttributedText_TextView(id self, SEL _cmd, NSAttributedString *s) {
-    NSAttributedString *o = GMFSalvageText(s, @"UITextView");
+    NSAttributedString *o = nil;
+    if (!gSalvageActive) {
+        gSalvageActive = YES;
+        o = GMFSalvageText(s, @"UITextView");
+        gSalvageActive = NO;
+    }
     if (gOrigSetAttrText) gOrigSetAttrText(self, _cmd, o ?: s);
+}
+
+/* 纯文本入口：Gemini 把「没被识别成公式块」的原始 TeX 当普通文本塞进 label，
+   走的是 setText: 而不是 setAttributedText:，这条路径必须单独接 */
+static void gmf_setText_Label(id self, SEL _cmd, NSString *text) {
+    if (!gSalvageActive && text.length > 8 && [text rangeOfString:@"\\"].location != NSNotFound) {
+        @try {
+            UILabel *lab = (UILabel *)self;
+            UIFont *font = lab.font ?: [UIFont systemFontOfSize:17.0];
+            UIColor *color = lab.textColor ?: [UIColor labelColor];
+            NSDictionary *attrs = @{ NSFontAttributeName: font,
+                                     NSForegroundColorAttributeName: color };
+            NSAttributedString *attr = [[NSAttributedString alloc] initWithString:text attributes:attrs];
+            gSalvageActive = YES;
+            NSAttributedString *out = GMFSalvageText(attr, @"UILabel.text");
+            gSalvageActive = NO;
+            if (out) {
+                if (gOrigSetAttrLabel) gOrigSetAttrLabel(self, @selector(setAttributedText:), out);
+                GMFRelaxLabel(self);
+                GMFBump(@"salvage.settext");
+                return;
+            }
+        } @catch (NSException *e) {
+            gSalvageActive = NO;
+        }
+    }
+    if (gOrigSetTextLabel) gOrigSetTextLabel(self, _cmd, text);
+}
+
+static void gmf_setText_TextView(id self, SEL _cmd, NSString *text) {
+    if (!gSalvageActive && text.length > 8 && [text rangeOfString:@"\\"].location != NSNotFound) {
+        @try {
+            UITextView *tv = (UITextView *)self;
+            UIFont *font = tv.font ?: [UIFont systemFontOfSize:17.0];
+            UIColor *color = tv.textColor ?: [UIColor labelColor];
+            NSDictionary *attrs = @{ NSFontAttributeName: font,
+                                     NSForegroundColorAttributeName: color };
+            NSAttributedString *attr = [[NSAttributedString alloc] initWithString:text attributes:attrs];
+            gSalvageActive = YES;
+            NSAttributedString *out = GMFSalvageText(attr, @"UITextView.text");
+            gSalvageActive = NO;
+            if (out) {
+                if (gOrigSetAttrText) gOrigSetAttrText(self, @selector(setAttributedText:), out);
+                GMFBump(@"salvage.settext");
+                return;
+            }
+        } @catch (NSException *e) {
+            gSalvageActive = NO;
+        }
+    }
+    if (gOrigSetTextText) gOrigSetTextText(self, _cmd, text);
+}
+
+/* TextKit 路径（ASTextKitComponentsTextView 这类）直接往 textStorage 塞内容 */
+static void gmf_setAttributedString_Storage(id self, SEL _cmd, NSAttributedString *s) {
+    NSAttributedString *o = nil;
+    if (!gSalvageActive) {
+        gSalvageActive = YES;
+        o = GMFSalvageText(s, @"NSTextStorage");
+        gSalvageActive = NO;
+    }
+    if (gOrigSetAttrStorage) gOrigSetAttrStorage(self, _cmd, o ?: s);
 }
 
 /* ------------------------------------------------------------------ */
@@ -483,6 +577,23 @@ static void GMFInstallHooks(void) {
                        (IMP)gmf_setAttributedText_TextView, (IMP *)&gOrigSetAttrText);
     gHookAttrText = (gOrigSetAttrText != NULL);
 
+    /* 5) 纯文本入口（Gemini 把未识别成公式块的原始 TeX 当普通文本塞进 label） */
+    GMFSwizzleInstance([UILabel class], @selector(setText:),
+                       (IMP)gmf_setText_Label, (IMP *)&gOrigSetTextLabel);
+    gHookTextLabel = (gOrigSetTextLabel != NULL);
+
+    GMFSwizzleInstance([UITextView class], @selector(setText:),
+                       (IMP)gmf_setText_TextView, (IMP *)&gOrigSetTextText);
+    gHookTextText = (gOrigSetTextText != NULL);
+
+    /* 6) TextKit 的 textStorage 路径 */
+    Class storage = NSClassFromString(@"NSTextStorage");
+    if (storage) {
+        GMFSwizzleInstance(storage, @selector(setAttributedString:),
+                           (IMP)gmf_setAttributedString_Storage, (IMP *)&gOrigSetAttrStorage);
+        gHookAttrStorage = (gOrigSetAttrStorage != NULL);
+    }
+
     GMFLogEvent(@"boot", @"hooks", nil, nil, -1);
 }
 
@@ -494,6 +605,9 @@ NSDictionary *GMFHookStatus(void) {
         @"UIFont.fontWithName:size:"               : @(gHookFont),
         @"UILabel.setAttributedText:"              : @(gHookAttrLabel),
         @"UITextView.setAttributedText:"           : @(gHookAttrText),
+        @"UILabel.setText:"                        : @(gHookTextLabel),
+        @"UITextView.setText:"                     : @(gHookTextText),
+        @"NSTextStorage.setAttributedString:"      : @(gHookAttrStorage),
         @"class.MTMathListBuilder"                 : @(NSClassFromString(@"MTMathListBuilder") != nil),
         @"class.MTMathUILabel"                     : @(NSClassFromString(@"MTMathUILabel") != nil),
         @"class.ROBChatCellLatexView"              : @(NSClassFromString(@"ROBChatCellLatexView") != nil),
@@ -513,4 +627,5 @@ static void GMFConstructor(void) {
                    dispatch_get_main_queue(), ^{
         GMFInstallDiagnosticGestures();
     });
+    GMFStartAutoReport();
 }

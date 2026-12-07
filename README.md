@@ -67,10 +67,13 @@ iPhone 13 / iOS 16.6.1 + 巨魔（TrollStore）环境下的 Gemini 公式渲染�
 
 ### 2.4 诊断
 
-双指双击 / 双指三击 / 三指双击任意界面 → 写 `Documents/gmf-diag-<时间戳>.json` → 弹系统分享面板。
+**不需要手势**：App 启动 3 秒后开始，只要计数器有变化就更新 `Documents/gmf-live.json`（每 10 秒检查一次）。文件在 `文件 App → 我的 iPhone → Gemini → gmf-live.json`。
+
+双指双击任意界面 → 额外导出一份带视图树的 `gmf-diag-<时间戳>.json`，并弹一个原生提示框（路径同时复制到剪贴板）。**不再弹分享面板**——那是最容易在别人的 App 里炸的一步。
 
 v1.1.0 起抗崩：
 
+- 常驻心跳 `gmf-live.json`：不依赖手势，只要 tweak 被加载就一定有文件（没文件 = dylib 没进 App）
 - 先落一份 `gmf-diag-lite-<ts>.json`（环境 + hook + 计数器），再做重活写全量，**任何情况下都有文件**
 - 类枚举改成固定容量 + clamp（原来 `objc_getClassList` 第二遍返回的是类总数，可能大于分配容量，拿它当上界会越界读垃圾指针 → 闪退，这就是 v1.0.0 双击崩的根因）
 - 每段（类转储 / 视图树 / 偏好）单独 `@try`，单段炸不影响整份
@@ -209,6 +212,7 @@ Gemini-IOS/
 
 | 版本 | 变更 |
 |---|---|
+| 2.3.0 | 诊断改常驻心跳 `gmf-live.json`（无需手势）+ 注入时开启文件 App 共享 + 手势改双指双击 + 不再弹分享面板；salvage 增加 `UILabel/UITextView setText:` 与 `NSTextStorage setAttributedString:` 三条路径，单行标签抢救后自动放开行数 |
 | 2.2.0 | 修「块首反斜杠被 markdown 吞掉」导致整块不渲染（`left(` / `begin{cases}`）；salvage 认裸 TeX（`\|` 列格式、无定界符块）；诊断再抗崩：重活挪后台、progress 日志、信号处理器、取消全类方法转储；手势固定双指三击 |
 | 2.1.0 | 字体内嵌进 dylib（单文件注入）；修诊断闪退（classlist 越界 + 分段 @try + lite 兜底 + 异常落盘）；手势增加双指双击 |
 | 2.0.0 | 首个注入版：iosMath 四级重写阶梯、4 个 hook、字体本地化、文本层抢救、双指三击诊断导出、Windows 端 Mach-O 注入工具 |

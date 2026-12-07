@@ -11,8 +11,8 @@
 #import <Foundation/Foundation.h>
 #include <stddef.h>
 
-#define GMF_VERSION "1.2.0"
-#define GMF_BUILD   "3"
+#define GMF_VERSION "1.3.0"
+#define GMF_BUILD   "4"
 
 /// 编译期内嵌的字体（tools/embed_font.py 生成）。weak：没生成也能编过。
 extern const unsigned char gmf_font_otf[] __attribute__((weak));
@@ -42,7 +42,10 @@ NSDictionary *GMFHookStatus(void);
 /// 给 key window 挂诊断手势（双指双击 / 双指三击 / 三指双击）
 void GMFInstallDiagnosticGestures(void);
 
-/// 未捕获异常写 Documents/gmf-crash.log
+/// 未捕获异常写 Documents/gmf-crash-exception.log
 void GMFInstallExceptionHandler(void);
+
+/// 常驻心跳：启动 3s 后 + 每 10s 更新 Documents/gmf-live.json（无需手势）
+void GMFStartAutoReport(void);
 
 #endif /* GMF_SHARED_H */

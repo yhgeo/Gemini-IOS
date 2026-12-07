@@ -20,7 +20,7 @@
        UIGestureRecognizer, UIGraphicsImageRendererFormat, UIGraphicsImageRenderer,
        UIGraphicsImageRendererContext, NSTextAttachment, UITraitCollection,
        UIActivityViewController, UINavigationController, UITabBarController,
-       UIPopoverPresentationController;
+       UIPopoverPresentationController, UIAlertController, UIAlertAction, UIPasteboard, NSTimer;
 
 typedef signed char BOOL;
 #define YES ((BOOL)1)
@@ -120,6 +120,7 @@ extern void NSLog(id fmt, ...);
 - (NSString *)substringToIndex:(NSUInteger)i;
 - (NSString *)stringByAppendingString:(NSString *)s;
 - (NSString *)stringByAppendingPathComponent:(NSString *)s;
+- (NSString *)lastPathComponent;
 - (NSString *)stringByAppendingPathExtension:(NSString *)s;
 - (BOOL)containsString:(NSString *)s;
 - (BOOL)hasPrefix:(NSString *)s;
@@ -166,6 +167,7 @@ extern void NSLog(id fmt, ...);
 - (T)objectAtIndex:(NSUInteger)i;
 - (T)objectAtIndexedSubscript:(NSUInteger)i;
 - (T)firstObject;
+- (NSArray *)subarrayWithRange:(NSRange)r;
 - (NSUInteger)countByEnumeratingWithState:(void *)s objects:(id __unsafe_unretained [])b count:(NSUInteger)l;
 - (NSString *)componentsJoinedByString:(NSString *)sep;
 @end
@@ -185,6 +187,7 @@ extern void NSLog(id fmt, ...);
 - (V)objectForKeyedSubscript:(K)k;
 - (NSArray *)allKeys;
 - (NSUInteger)countByEnumeratingWithState:(void *)s objects:(id __unsafe_unretained [])b count:(NSUInteger)l;
+- (BOOL)isEqualToDictionary:(NSDictionary *)d;
 @end
 
 @interface NSMutableDictionary<K, V> : NSDictionary<K, V>
@@ -283,10 +286,12 @@ extern NSString *NSTemporaryDirectory(void);
 @end
 
 @interface UIColor : NSObject
++ (UIColor *)labelColor;
 @end
 
 @interface UIFont : NSObject
 + (UIFont *)fontWithName:(NSString *)n size:(CGFloat)s;
++ (UIFont *)systemFontOfSize:(CGFloat)s;
 @property (readonly) CGFloat pointSize;
 @property (readonly) CGFloat descender;
 @end
@@ -323,10 +328,16 @@ enum { UIUserInterfaceStyleUnspecified = 0, UIUserInterfaceStyleLight = 1, UIUse
 @property (copy) NSString *text;
 @property (copy) NSAttributedString *attributedText;
 @property (strong) UIFont *font;
+@property (strong) UIColor *textColor;
+@property NSInteger numberOfLines;
+- (void)invalidateIntrinsicContentSize;
 @end
 
 @interface UITextView : UIView
 @property (copy) NSAttributedString *attributedText;
+@property (copy) NSString *text;
+@property (strong) UIFont *font;
+@property (strong) UIColor *textColor;
 @end
 
 @interface UIWindow : UIView
@@ -351,6 +362,27 @@ enum { UIUserInterfaceStyleUnspecified = 0, UIUserInterfaceStyleLight = 1, UIUse
 @interface UIActivityViewController : UIViewController
 - (instancetype)initWithActivityItems:(NSArray *)items applicationActivities:(NSArray *)acts;
 @property (readonly) UIPopoverPresentationController *popoverPresentationController;
+@end
+
+enum { UIAlertControllerStyleActionSheet = 0, UIAlertControllerStyleAlert = 1 };
+enum { UIAlertActionStyleDefault = 0, UIAlertActionStyleCancel = 1, UIAlertActionStyleDestructive = 2 };
+
+@interface UIAlertController : UIViewController
++ (instancetype)alertControllerWithTitle:(NSString *)t message:(NSString *)m preferredStyle:(NSInteger)s;
+- (void)addAction:(id)a;
+@end
+
+@interface UIAlertAction : NSObject
++ (instancetype)actionWithTitle:(NSString *)t style:(NSInteger)s handler:(void (^)(id))h;
+@end
+
+@interface UIPasteboard : NSObject
++ (UIPasteboard *)generalPasteboard;
+@property (copy) NSString *string;
+@end
+
+@interface NSTimer : NSObject
++ (NSTimer *)scheduledTimerWithTimeInterval:(double)ti repeats:(BOOL)r block:(void (^)(NSTimer *t))b;
 @end
 
 @interface UIPopoverPresentationController : NSObject
@@ -407,6 +439,7 @@ enum { UIUserInterfaceStyleUnspecified = 0, UIUserInterfaceStyleLight = 1, UIUse
 
 @interface NSAttributedString : NSObject
 - (instancetype)initWithString:(NSString *)s;
+- (instancetype)initWithString:(NSString *)s attributes:(NSDictionary *)a;
 + (instancetype)attributedStringWithAttachment:(NSTextAttachment *)a;
 @property (readonly) NSString *string;
 @property (readonly) NSUInteger length;

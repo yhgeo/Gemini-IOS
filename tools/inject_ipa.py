@@ -231,6 +231,7 @@ def main() -> int:
         font_entry = f"{app_dir}/Frameworks/{os.path.basename(args.font)}" if args.font else None
 
         patched_plists = 0
+        files_enabled = False
         with zipfile.ZipFile(out_path, "w", zipfile.ZIP_DEFLATED) as zout:
             for item in zin.infolist():
                 if item.is_dir():
@@ -239,6 +240,18 @@ def main() -> int:
                 if name == dylib_entry or (font_entry and name == font_entry):
                     continue
                 data = patched if name == exe_path else zin.read(name)
+
+                # 主 App 的 Info.plist：打开「文件」App 共享，
+                # 这样 Documents/ 会出现在 文件 → 我的 iPhone → Gemini 下
+                if name == f"{app_dir}/Info.plist":
+                    try:
+                        pl = plistlib.loads(data)
+                        pl["UIFileSharingEnabled"] = True
+                        pl["LSSupportsOpeningDocumentsInPlace"] = True
+                        data = plistlib.dumps(pl)
+                        files_enabled = True
+                    except Exception as exc:
+                        print(f"[!] Info.plist 改写失败: {exc}")
 
                 if args.min_os and name.endswith("Info.plist"):
                     try:
@@ -260,6 +273,11 @@ def main() -> int:
                 with open(args.font, "rb") as f:
                     zout.writestr(_new_info(font_entry, 0o644), f.read())
                 print(f"[+] {font_entry}")
+
+    if files_enabled:
+        print("[+] 已开启文件 App 共享：文件 → 我的 iPhone → Gemini 可看到 Documents/")
+    else:
+        print("[!] 未开启文件 App 共享（Info.plist 里没找到可改的条目）")
 
     if args.min_os:
         print(f"[+] MinimumOSVersion → {args.min_os}（{patched_plists} 个 Info.plist）")
