@@ -26,7 +26,7 @@ enum KatexFix {
         var SANITIZE_VERSION = '2';
 
         // 重建 array 列格式：只保留 l / c / r。
-        // 上游常把竖线写成非法命令（如 {ccc\c}），KaTeX 会直接报
+        // 上游常把竖线写成非法命令（如 {ccc\\c}），KaTeX 会直接报
         // Undefined control sequence，所以不能只去竖线，要整段重建。
         function sanitize(tex) {
             return tex.replace(/\\\\begin\\{(array|tabular)\\}\\{([^{}]*)\\}/g,
