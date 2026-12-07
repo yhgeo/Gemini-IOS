@@ -2,18 +2,20 @@
 //  GMFDiagnostics.m
 //  GeminiMathFix
 //
-//  诊断层。设计目标：一次导出就把「为什么没渲染」定位到具体环节，
-//  不用连 Xcode、不用看 console。
+//  诊断层。设计目标：一次导出就把「为什么没渲染」定位到具体环节。
 //
-//  v1.1.0 修崩溃：
-//   1. objc_getClassList 第二遍返回的是「类总数」，可能大于第一次分配的容量，
-//      原来直接拿返回值当循环上界 → 越界读垃圾 Class → class_getName 崩。
-//      现在先 calloc 固定容量，返回数一律 clamp 到容量。
-//   2. 每一段（类转储 / 视图树 / 偏好）单独 @try，单段炸不影响整份导出。
-//   3. 先写 lite 文件（环境 + hook + 计数器），再做重活，保证任何情况下都有文件。
-//   4. 装 NSSetUncaughtExceptionHandler，未捕获异常写 gmf-crash.log。
+//  v1.2.0 抗崩重写（前两版双指手势导出必崩）：
+//   1. 重活全部挪到后台队列，手势回调里只做「取 UIKit 快照 + 落 lite 文件」
+//      —— 手势回调里跑反射 + JSON，一旦重入 UIKit 布局就是死给你看
+//   2. 每一步先写 gmf-diag-progress.log（带时间戳，立即 flush），
+//      崩了也能知道崩在哪一步
+//   3. 装 SIGSEGV/SIGBUS/SIGABRT/SIGILL/SIGFPE 处理器，写 gmf-crash-signal.log
+//      + backtrace（ObjC 异常处理器抓不到 EXC_BAD_ACCESS，必须上信号）
+//   4. 默认不再做「全类方法转储」（上一版唯一的大面积反射操作），
+//      改成只转储已知目标类 + 名字清单
+//   5. 视图树收窄到深度 5 / 80 节点
 //
-//  触发：双指双击 / 双指三击 / 三指双击任意界面
+//  触发：双指三击
 //
 
 #import "GMFShared.h"
@@ -21,6 +23,12 @@
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#include <stdio.h>
+#include <string.h>
+#import <signal.h>
+#import <execinfo.h>
+#import <fcntl.h>
+#import <unistd.h>
 
 #if __has_include(<stdlib.h>)
 #include <stdlib.h>
@@ -87,7 +95,68 @@ NSArray *GMFEventSnapshot(void) {
 }
 
 /* ------------------------------------------------------------------ */
-#pragma mark - 类枚举（v1.1.0 修越界）
+#pragma mark - 路径 / 进度 / 信号
+
+static NSString *GMFDocsPath(void) {
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    return docs ?: NSTemporaryDirectory();
+}
+
+static NSString *GMFFilePath(NSString *prefix) {
+    return [GMFDocsPath() stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"%@-%ld.json", prefix, (long)[[NSDate date] timeIntervalSince1970]]];
+}
+
+/// 每一步都落盘并立即 flush —— 崩了靠这个定位
+static void GMFProgress(const char *step) {
+    @try {
+        NSString *p = [GMFDocsPath() stringByAppendingPathComponent:@"gmf-diag-progress.log"];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        if (![fm fileExistsAtPath:p]) {
+            [fm createFileAtPath:p contents:nil attributes:nil];
+        }
+        NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:p];
+        if (!fh) return;
+        [fh seekToEndOfFile];
+        NSString *line = [NSString stringWithFormat:@"%.3f %s\n",
+                          [[NSDate date] timeIntervalSince1970], step];
+        [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+        [fh closeFile];
+    } @catch (NSException *e) {}
+}
+
+static char gSignalLogPath[1024] = {0};
+
+static void GMFSignalHandler(int sig) {
+    int fd = open(gSignalLogPath, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    if (fd >= 0) {
+        char hdr[64];
+        int n = snprintf(hdr, sizeof hdr, "signal %d\n", sig);
+        if (n > 0) write(fd, hdr, (size_t)n);
+        void *frames[64];
+        int cnt = backtrace(frames, 64);
+        backtrace_symbols_fd(frames, cnt, fd);
+        close(fd);
+    }
+    signal(sig, SIG_DFL);
+    raise(sig);
+}
+
+static void GMFInstallSignalHandlers(void) {
+    NSString *p = [GMFDocsPath() stringByAppendingPathComponent:@"gmf-crash-signal.log"];
+    const char *c = [p fileSystemRepresentation];
+    if (c) {
+        strncpy(gSignalLogPath, c, sizeof gSignalLogPath - 1);
+        gSignalLogPath[sizeof gSignalLogPath - 1] = 0;
+    }
+    int sigs[] = {SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE, SIGTRAP};
+    for (unsigned i = 0; i < sizeof(sigs) / sizeof(sigs[0]); i++) {
+        signal(sigs[i], GMFSignalHandler);
+    }
+}
+
+/* ------------------------------------------------------------------ */
+#pragma mark - 类枚举（只取名字，不碰方法表）
 
 static NSArray<NSString *> *GMFAllClassNames(void) {
     int cap = objc_getClassList(NULL, 0);
@@ -97,9 +166,7 @@ static NSArray<NSString *> *GMFAllClassNames(void) {
     if (!buf) return @[];
 
     int got = objc_getClassList(buf, cap);
-    /* 关键：返回的是「当前类总数」，可能比 cap 大（运行期还在注册类），
-       绝不拿它当上界，否则越界读垃圾指针 */
-    if (got > cap) got = cap;
+    if (got > cap) got = cap;          /* 返回值是类总数，可能比 cap 大 */
     if (got < 0) got = 0;
 
     NSMutableArray<NSString *> *out = [NSMutableArray arrayWithCapacity:(NSUInteger)got];
@@ -153,34 +220,41 @@ static NSDictionary *GMFSafeDumpClass(Class cls, NSUInteger maxMethods) {
     }
 }
 
-static NSDictionary *GMFMathClassDump(void) {
+static NSArray *kGMFKnownClasses(void) {
+    return @[@"MTMathListBuilder", @"MTMathUILabel", @"MTMathListDisplay", @"MTMathTable",
+             @"MTFontManager", @"ROBChatCellLatexView", @"ROBChatLatexBlockCell",
+             @"ROBParagraphParser", @"ROBMathFontLoader", @"ROBIOSMathUILabelWrapperImpl"];
+}
+
+static NSDictionary *GMFKnownClassDump(void) {
     if (gClassDump) return gClassDump;
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
-
-    NSArray *needles = @[@"Latex", @"Math", @"Katex", @"KaTeX", @"Markdown", @"Paragraph"];
-    NSArray<NSString *> *names = GMFAllClassNames();
-    GMFBump(@"diag.classCount");
-
-    for (NSString *name in names) {
-        if (out.count >= 40) break;
-        BOOL hit = NO;
-        for (NSString *k in needles) {
-            if ([name containsString:k]) { hit = YES; break; }
-        }
-        if (!hit) continue;
-        NSDictionary *d = GMFSafeDumpClass(NSClassFromString(name), 60);
-        if (d) out[name] = d;
+    for (NSString *n in kGMFKnownClasses()) {
+        NSDictionary *d = GMFSafeDumpClass(NSClassFromString(n), 120);
+        if (d) out[n] = d;
     }
-
     gClassDump = out;
     return out;
 }
 
+/// 只给名字，不转储方法 —— 用来发现新挂点，成本极低
+static NSArray<NSString *> *GMFMathClassNames(void) {
+    NSArray *needles = @[@"Latex", @"Math", @"Katex", @"KaTeX", @"Markdown", @"Paragraph"];
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *name in GMFAllClassNames()) {
+        if (out.count >= 80) break;
+        for (NSString *k in needles) {
+            if ([name containsString:k]) { [out addObject:name]; break; }
+        }
+    }
+    return out;
+}
+
 /* ------------------------------------------------------------------ */
-#pragma mark - 视图树
+#pragma mark - 视图树（浅层，主线程）
 
 static void GMFWalkView(UIView *v, int depth, NSMutableArray *out) {
-    if (!v || out.count >= 160 || depth > 8) return;
+    if (!v || out.count >= 80 || depth > 5) return;
     @try {
         NSString *cls = NSStringFromClass([v class]) ?: @"?";
         CGRect f = v.frame;
@@ -228,7 +302,7 @@ static UIViewController *GMFTopViewController(void) {
 }
 
 /* ------------------------------------------------------------------ */
-#pragma mark - 报告
+#pragma mark - 报告片段
 
 static NSDictionary *GMFEnvSection(void) {
     NSMutableDictionary *r = [NSMutableDictionary dictionary];
@@ -278,9 +352,7 @@ static NSDictionary *GMFPrefsSection(void) {
         for (NSString *k in all) {
             if (![k hasPrefix:@"GMF"]) continue;
             id v = all[k];
-            /* 只留 JSON 能表达的，NSData/NSDate 会让 NSJSONSerialization 抛异常 */
-            if ([v isKindOfClass:[NSString class]] ||
-                [v isKindOfClass:[NSNumber class]]) {
+            if ([v isKindOfClass:[NSString class]] || [v isKindOfClass:[NSNumber class]]) {
                 prefs[k] = v;
             }
         }
@@ -290,75 +362,53 @@ static NSDictionary *GMFPrefsSection(void) {
     return prefs;
 }
 
-static NSDictionary *GMFLiteReport(void) {
-    NSMutableDictionary *r = [NSMutableDictionary dictionary];
-    [r addEntriesFromDictionary:GMFEnvSection()];
-    @try { r[@"hooks"] = GMFHookStatus(); } @catch (NSException *e) { r[@"hooks"] = @{@"error": e.reason ?: @""}; }
-    r[@"counters"] = GMFCounterSnapshot();
-    r[@"events"] = GMFEventSnapshot();
-    r[@"fontProbe"] = GMFFontSection();
-    r[@"prefs"] = GMFPrefsSection();
-    return r;
-}
-
-static NSDictionary *GMFHeavySections(void) {
-    NSMutableDictionary *r = [NSMutableDictionary dictionary];
-
-    @try {
-        NSMutableDictionary *classes = [NSMutableDictionary dictionary];
-        for (NSString *n in @[@"MTMathListBuilder", @"MTMathUILabel", @"MTMathListDisplay",
-                              @"ROBChatCellLatexView", @"ROBParagraphParser", @"ROBMathFontLoader",
-                              @"ROBIOSMathUILabelWrapperImpl", @"ROBChatLatexBlockCell",
-                              @"MTFontManager"]) {
-            NSDictionary *d = GMFSafeDumpClass(NSClassFromString(n), 120);
-            if (d) classes[n] = d;
-        }
-        r[@"classes"] = classes;
-    } @catch (NSException *e) {
-        r[@"classes"] = @{@"error": e.reason ?: @""};
-    }
-
-    @try { r[@"mathClassDump"] = GMFMathClassDump(); }
-    @catch (NSException *e) { r[@"mathClassDump"] = @{@"error": e.reason ?: @""}; }
-
-    @try {
-        NSMutableArray *tree = [NSMutableArray array];
-        GMFWalkView(GMFKeyWindow(), 0, tree);
-        r[@"viewTree"] = tree;
-    } @catch (NSException *e) {
-        r[@"viewTree"] = @[@"<exception>"];
-    }
-
-    return r;
-}
-
 /* ------------------------------------------------------------------ */
-#pragma mark - 导出
-
-static NSString *GMFFilePath(NSString *prefix) {
-    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-    if (!docs) docs = NSTemporaryDirectory();
-    return [docs stringByAppendingPathComponent:
-            [NSString stringWithFormat:@"%@-%ld.json", prefix, (long)[[NSDate date] timeIntervalSince1970]]];
-}
+#pragma mark - 写盘
 
 static BOOL GMFWriteJSON(NSDictionary *report, NSString *path) {
     @try {
         if (![NSJSONSerialization isValidJSONObject:report]) {
-            NSLog(@"[GMF] report 不是合法 JSON 对象，降级");
             report = @{ @"gmf": @{ @"version": @GMF_VERSION },
-                        @"error": @"not-json-serializable",
-                        @"counters": GMFCounterSnapshot() };
+                        @"error": @"not-json-serializable" };
         }
         NSError *err = nil;
         NSData *json = [NSJSONSerialization dataWithJSONObject:report
                                                        options:NSJSONWritingPrettyPrinted
                                                          error:&err];
-        if (!json) { NSLog(@"[GMF] json failed: %@", err); return NO; }
+        if (!json) return NO;
         return [json writeToFile:path atomically:YES];
     } @catch (NSException *e) {
-        NSLog(@"[GMF] json exception: %@", e.reason);
         return NO;
+    }
+}
+
+/* ------------------------------------------------------------------ */
+#pragma mark - 导出
+
+static void GMFPresentFile(NSString *path) {
+    @try {
+        UIViewController *vc = GMFTopViewController();
+        if (!vc) { NSLog(@"[GMF] no top VC"); gInDiagnostics = NO; return; }
+        if (vc.presentedViewController) {
+            NSLog(@"[GMF] 已有弹窗，文件在: %@", path);
+            gInDiagnostics = NO;
+            return;
+        }
+        NSURL *url = [NSURL fileURLWithPath:path];
+        UIActivityViewController *sheet =
+            [[UIActivityViewController alloc] initWithActivityItems:@[url]
+                                              applicationActivities:nil];
+        if (sheet.popoverPresentationController) {
+            sheet.popoverPresentationController.sourceView = vc.view;
+            sheet.popoverPresentationController.sourceRect =
+                CGRectMake(vc.view.bounds.size.width / 2, vc.view.bounds.size.height / 2, 1, 1);
+        }
+        [vc presentViewController:sheet animated:YES completion:^{
+            gInDiagnostics = NO;
+        }];
+    } @catch (NSException *e) {
+        NSLog(@"[GMF] present exception: %@", e.reason);
+        gInDiagnostics = NO;
     }
 }
 
@@ -366,48 +416,55 @@ void GMFPresentDiagnostics(void) {
     if (gInDiagnostics) return;
     gInDiagnostics = YES;
     GMFBump(@"diag.open");
+    GMFProgress("begin");
 
+    /* --- 主线程：只取快照，不反射、不写大文件 --- */
+    NSDictionary *env      = GMFEnvSection();
+    NSDictionary *hooks    = GMFHookStatus();
+    NSDictionary *counters = GMFCounterSnapshot();
+    NSArray      *events   = GMFEventSnapshot();
+    NSDictionary *font     = GMFFontSection();
+
+    NSMutableArray *tree = [NSMutableArray array];
+    GMFWalkView(GMFKeyWindow(), 0, tree);
+    GMFProgress("main-snapshot");
+
+    /* lite 先落盘：后面任何一步炸了都有东西可看 */
     NSString *litePath = GMFFilePath(@"gmf-diag-lite");
-    NSString *fullPath = GMFFilePath(@"gmf-diag");
+    NSMutableDictionary *lite = [NSMutableDictionary dictionary];
+    [lite addEntriesFromDictionary:env];
+    lite[@"hooks"] = hooks;
+    lite[@"counters"] = counters;
+    lite[@"events"] = events;
+    lite[@"fontProbe"] = font;
+    GMFWriteJSON(lite, litePath);
+    GMFProgress("lite-written");
 
-    /* 先落一份最轻的，后面炸了也有东西可看 */
-    GMFWriteJSON(GMFLiteReport(), litePath);
-    NSLog(@"[GMF] lite diag: %@", litePath);
+    /* --- 后台：反射 + 全量 JSON --- */
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{
+        @autoreleasepool {
+            GMFProgress("bg-start");
 
-    NSMutableDictionary *report = [GMFLiteReport() mutableCopy];
-    if (!report) report = [NSMutableDictionary dictionary];
-    NSDictionary *heavy = GMFHeavySections();
-    if (heavy) [report addEntriesFromDictionary:heavy];
+            NSMutableDictionary *r = [NSMutableDictionary dictionaryWithDictionary:lite];
+            r[@"viewTree"] = tree;
 
-    BOOL wroteFull = GMFWriteJSON(report, fullPath);
-    NSLog(@"[GMF] full diag: %@ (%d)", fullPath, wroteFull);
+            GMFProgress("prefs");
+            r[@"prefs"] = GMFPrefsSection();
 
-    NSString *sharePath = wroteFull ? fullPath : litePath;
+            GMFProgress("classes");
+            r[@"classes"] = GMFKnownClassDump();
 
-    dispatch_async(dispatch_get_main_queue(), ^{
-        @try {
-            UIViewController *vc = GMFTopViewController();
-            if (!vc) { NSLog(@"[GMF] no top VC"); gInDiagnostics = NO; return; }
-            if (vc.presentedViewController) {
-                NSLog(@"[GMF] 已有弹窗，跳过分享面板，文件在: %@", sharePath);
-                gInDiagnostics = NO;
-                return;
-            }
-            NSURL *url = [NSURL fileURLWithPath:sharePath];
-            UIActivityViewController *sheet =
-                [[UIActivityViewController alloc] initWithActivityItems:@[url]
-                                                  applicationActivities:nil];
-            if (sheet.popoverPresentationController) {
-                sheet.popoverPresentationController.sourceView = vc.view;
-                sheet.popoverPresentationController.sourceRect =
-                    CGRectMake(vc.view.bounds.size.width / 2, vc.view.bounds.size.height / 2, 1, 1);
-            }
-            [vc presentViewController:sheet animated:YES completion:^{
-                gInDiagnostics = NO;
-            }];
-        } @catch (NSException *e) {
-            NSLog(@"[GMF] present exception: %@", e.reason);
-            gInDiagnostics = NO;
+            GMFProgress("classnames");
+            r[@"mathClassNames"] = GMFMathClassNames();
+
+            GMFProgress("json");
+            NSString *fullPath = GMFFilePath(@"gmf-diag");
+            BOOL ok = GMFWriteJSON(r, fullPath);
+            GMFProgress(ok ? "full-written" : "full-write-failed");
+
+            dispatch_async(dispatch_get_main_queue(), ^{
+                GMFPresentFile(ok ? fullPath : litePath);
+            });
         }
     });
 }
@@ -417,12 +474,10 @@ void GMFPresentDiagnostics(void) {
 
 static void GMFExceptionHandler(NSException *e) {
     @try {
-        NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
-        if (!docs) docs = NSTemporaryDirectory();
         NSString *txt = [NSString stringWithFormat:@"name: %@\nreason: %@\n\n%@",
                          e.name, e.reason,
                          [[e callStackSymbols] componentsJoinedByString:@"\n"]];
-        NSString *p = [docs stringByAppendingPathComponent:@"gmf-crash.log"];
+        NSString *p = [GMFDocsPath() stringByAppendingPathComponent:@"gmf-crash-exception.log"];
         [txt writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:NULL];
         NSLog(@"[GMF] crash log: %@", p);
     } @catch (NSException *ignored) {}
@@ -430,10 +485,11 @@ static void GMFExceptionHandler(NSException *e) {
 
 void GMFInstallExceptionHandler(void) {
     NSSetUncaughtExceptionHandler(&GMFExceptionHandler);
+    GMFInstallSignalHandlers();
 }
 
 /* ------------------------------------------------------------------ */
-#pragma mark - 手势
+#pragma mark - 手势（双指三击）
 
 @interface GMFDiagProxy : NSObject
 - (void)onDiagGesture:(UIGestureRecognizer *)g;
@@ -457,26 +513,19 @@ void GMFInstallDiagnosticGestures(void) {
         if (tries++ < 20) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ GMFInstallDiagnosticGestures(); });
+            return;
         }
         return;
     }
 
     if (!gProxy) gProxy = [[GMFDiagProxy alloc] init];
 
-    /* 双指双击 / 双指三击 / 三指双击，任意一个命中都导出 */
-    NSArray *specs = @[
-        @[@2, @2],
-        @[@2, @3],
-        @[@3, @2],
-    ];
-    for (NSArray *s in specs) {
-        UITapGestureRecognizer *g =
-            [[UITapGestureRecognizer alloc] initWithTarget:gProxy action:@selector(onDiagGesture:)];
-        g.numberOfTouchesRequired = [s[0] unsignedIntegerValue];
-        g.numberOfTapsRequired    = [s[1] unsignedIntegerValue];
-        g.cancelsTouchesInView = NO;
-        [w addGestureRecognizer:g];
-    }
+    UITapGestureRecognizer *g =
+        [[UITapGestureRecognizer alloc] initWithTarget:gProxy action:@selector(onDiagGesture:)];
+    g.numberOfTouchesRequired = 2;
+    g.numberOfTapsRequired    = 3;
+    g.cancelsTouchesInView = NO;
+    [w addGestureRecognizer:g];
 
     installed = YES;
     GMFBump(@"diag.gestureInstalled");

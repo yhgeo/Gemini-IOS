@@ -27,6 +27,10 @@ static const char *kCases[] = {
     "\\operatorname{rank}(A) + \\underbrace{a+b}_{n} = \\boxed{0}",
     /* 正常公式：任何一级都不该破坏它 */
     "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}",
+    /* ===== 以下三条来自 1.txt：markdown 吃掉块首反斜杠 + 把 | 转义成 \| ===== */
+    "left(\\begin{array}{ccc\\|ccc} 2 & 2 & 3 & 4 & 2 & 3 \\\\ 1 & -1 & 0 & 1 & 1 & 0 \\\\ -1 & 2 & 1 & -1 & 2 & 3 \\end{array}\\right) \\xrightarrow{r_1 \\leftrightarrow r_2} \\left(\\begin{array}{ccc\\|ccc} 1 & -1 & 0 & 1 & 1 & 0 \\\\ 2 & 2 & 3 & 4 & 2 & 3 \\\\ -1 & 2 & 1 & -1 & 2 & 3 \\end{array}\\right)",
+    "begin{cases} u_1 = 2u_2 - 6i_2 \\\\ i_1 = \\frac{1}{4}u_2 - i_2 \\end{cases}",
+    "begin{cases} \\alpha_2^T \\alpha_4 = 2x_1 + x_2 + x_3 = 0 \\\\  \\alpha_3^T \\alpha_4 = -x_1 + 2x_2 - 3x_3 = 0 \\end{cases}",
 };
 
 int main(void) {

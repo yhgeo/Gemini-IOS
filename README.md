@@ -52,7 +52,7 @@ iPhone 13 / iOS 16.6.1 + 巨魔（TrollStore）环境下的 Gemini 公式渲染�
 
 | 级 | 名称 | 处理内容 |
 |---|---|---|
-| 0 | normalize | 去 `$$` / `$` / `\[` / `\(` 定界符；`\c` → `|`（上游竖线损坏残留）；`\vert`/`\lvert`/`\rvert` → `|`；删 `\displaystyle` `\limits` `\label` `\tag` `\!` `\hline`；`\left\vert` → `\left|` |
+| 0 | normalize | **补回被 markdown 吃掉的块首反斜杠**（`left(`→`\left(`、`begin{cases}`→`\begin{cases}`）；去 `$$` / `$` / `\[` / `\(` 定界符；`\c` → `|`（上游竖线损坏残留）；`\vert`/`\lvert`/`\rvert` → `|`；删 `\displaystyle` `\limits` `\label` `\tag` `\!` `\hline`；`\left\vert` → `\left|` |
 | 1 | environment | `pmatrix`/`bmatrix`/`Bmatrix`/`vmatrix`/`Vmatrix` → `\left…\begin{matrix}…\end{matrix}\right…`；`array` 列格式只留 `l/c/r`（`{ccc\|c}` → `{cccc}`，列数不丢）；`aligned`/`split`/`eqnarray` → `array{rl}`；`cases` → `\left\{\begin{array}{ll}`；`gathered` → `matrix` |
 | 2 | command | `\xrightarrow[下]{上}` → `\overset{上}{\underset{下}{\longrightarrow}}`；`\substack{a\\b}` → `\begin{matrix}a\\b\end{matrix}`；`\overset`/`\underset`/`\stackrel` 保留待判；`\underbrace{X}_{Y}` → `X_{Y}`；`\operatorname`→`\mathrm`；`\boldsymbol`→`\mathbf`；`\dfrac`/`\tfrac`→`\frac`；`\boxed`/`\textcolor` 降级 |
 | 3 | whitelist | 白名单外命令一律去掉反斜杠降级成普通字母；`\overset`→`^{}`、`\underset`→`_{}`；未知环境 → `matrix`。**保证再差也不是源码** |
@@ -209,6 +209,7 @@ Gemini-IOS/
 
 | 版本 | 变更 |
 |---|---|
+| 2.2.0 | 修「块首反斜杠被 markdown 吞掉」导致整块不渲染（`left(` / `begin{cases}`）；salvage 认裸 TeX（`\|` 列格式、无定界符块）；诊断再抗崩：重活挪后台、progress 日志、信号处理器、取消全类方法转储；手势固定双指三击 |
 | 2.1.0 | 字体内嵌进 dylib（单文件注入）；修诊断闪退（classlist 越界 + 分段 @try + lite 兜底 + 异常落盘）；手势增加双指双击 |
 | 2.0.0 | 首个注入版：iosMath 四级重写阶梯、4 个 hook、字体本地化、文本层抢救、双指三击诊断导出、Windows 端 Mach-O 注入工具 |
 

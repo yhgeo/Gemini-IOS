@@ -226,6 +226,54 @@ static int in_whitelist(const char *name) {
 }
 
 /* ------------------------------------------------------------------ */
+#pragma mark - 块首反斜杠还原
+
+/* 上游 markdown 会把块首的反斜杠当转义符吞掉：
+       \left(        → left(
+       \begin{cases} → begin{cases}
+   这里按「首单词是否白名单命令 + 后面紧跟 { ( [ 空格 或结尾」判定，
+   并要求整串确实有 TeX 特征（{ \ _ ^），避免把普通英文句子误判。 */
+static int gmf_leading_command_len(const char *s, size_t *out_len) {
+    static const char *cmds[] = {
+        "left", "right", "begin", "end", "frac", "dfrac", "tfrac", "binom", "sqrt", "root",
+        "sum", "prod", "coprod", "int", "iint", "iiint", "oint", "lim", "log", "ln", "exp",
+        "sin", "cos", "tan", "cot", "sec", "max", "min", "det", "gcd",
+        "text", "textrm", "textbf", "textit", "mathrm", "mathbf", "mathit", "mathsf",
+        "mathtt", "mathcal", "mathbb", "mathfrak", "operatorname",
+        "overline", "underline", "hat", "bar", "vec", "dot", "ddot", "tilde", "widehat",
+        "widetilde", "overrightarrow", "overleftarrow", "underbrace", "overbrace",
+        "alpha", "beta", "gamma", "delta", "epsilon", "varepsilon", "zeta", "eta", "theta",
+        "lambda", "mu", "nu", "xi", "pi", "rho", "sigma", "tau", "phi", "chi", "psi", "omega",
+        "Gamma", "Delta", "Theta", "Lambda", "Xi", "Pi", "Sigma", "Phi", "Psi", "Omega",
+        "partial", "infty", "nabla", "forall", "exists", "emptyset", "varnothing",
+        "pm", "mp", "times", "div", "cdot", "ast", "star", "circ", "bullet",
+        "le", "leq", "ge", "geq", "neq", "ne", "approx", "equiv", "sim", "propto",
+        "in", "notin", "subset", "subseteq", "supset", "supseteq", "cup", "cap",
+        "Rightarrow", "Leftarrow", "leftrightarrow", "Leftrightarrow",
+        "rightarrow", "leftarrow", "longrightarrow", "longleftarrow", "mapsto",
+        "xrightarrow", "xleftarrow", "substack", "overset", "underset", "stackrel",
+        "quad", "qquad", "boxed", "textcolor", "displaystyle", "limits",
+        "array", "matrix", "pmatrix", "bmatrix", "vmatrix", "Vmatrix", "cases",
+        "aligned", "gathered", "split", "label", "tag",
+        NULL
+    };
+    size_t n = strlen(s);
+    size_t i = 0;
+    while (i < n && isalpha((unsigned char)s[i])) i++;
+    if (i < 2) return 0;
+
+    for (int k = 0; cmds[k]; k++) {
+        if (strlen(cmds[k]) != i || strncmp(cmds[k], s, i) != 0) continue;
+        char nx = s[i];
+        if (nx == 0 || nx == '{' || nx == '(' || nx == '[' || nx == ' ' || nx == '\\') {
+            *out_len = i;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ */
 #pragma mark - 主重写
 
 static char *rewrite(const char *src, int stage) {
@@ -757,6 +805,23 @@ char *gmf_repair(const char *tex, int stage) {
         trimmed[len - 4] = 0;
     }
 
+    /* 块首反斜杠被 markdown 吃掉时补回来（left( → \left(，begin{cases} → \begin{cases}） */
+    {
+        size_t word = 0;
+        if (gmf_leading_command_len(trimmed, &word) &&
+            (strchr(trimmed, '{') || strchr(trimmed, '\\') ||
+             strchr(trimmed, '_') || strchr(trimmed, '^'))) {
+            size_t tl = strlen(trimmed);
+            char *fixed = (char *)malloc(tl + 2);
+            if (fixed) {
+                fixed[0] = '\\';
+                memcpy(fixed + 1, trimmed, tl + 1);
+                free(trimmed);
+                trimmed = fixed;
+            }
+        }
+    }
+
     /* 单遍扫描进不了嵌套组（\xrightarrow{\substack{…}} 里的 \substack），
        所以跑到不动点为止：每遍只处理"当前最外层能识别的东西" */
     char *cur = trimmed;
@@ -783,6 +848,7 @@ const char *gmf_stage_name(int stage) {
 int gmf_looks_like_tex(const char *s) {
     if (!s) return 0;
     if (strstr(s, "\\begin{")) return 1;
+    if (strstr(s, "begin{")) return 1;      /* markdown 吃掉块首反斜杠的形态 */
     if (strstr(s, "\\frac") || strstr(s, "\\sqrt") || strstr(s, "\\left")) return 1;
     if (strstr(s, "\\vert") || strstr(s, "\\sum") || strstr(s, "\\int")) return 1;
     if (strchr(s, '$')) return 1;

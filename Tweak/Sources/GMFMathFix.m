@@ -259,7 +259,7 @@ static NSAttributedString *GMFAttachment(UIImage *img, UIFont *font) {
 /* ------------------------------------------------------------------ */
 #pragma mark - Hook 4：文本层抢救
 
-static NSRegularExpression *gRxDD, *gRxBracket, *gRxDollar, *gRxEnv;
+static NSRegularExpression *gRxDD, *gRxBracket, *gRxDollar, *gRxEnv, *gRxEnvBare;
 
 static void GMFSalvagePrepare(void) {
     static dispatch_once_t once;
@@ -269,7 +269,20 @@ static void GMFSalvagePrepare(void) {
         gRxBracket = [NSRegularExpression regularExpressionWithPattern:@"\\\\\\[([\\s\\S]+?)\\\\\\]" options:0 error:&e];
         gRxDollar  = [NSRegularExpression regularExpressionWithPattern:@"(?<![\\\\$])\\$([^$\\n]{2,400}?)\\$" options:0 error:&e];
         gRxEnv     = [NSRegularExpression regularExpressionWithPattern:@"\\\\begin\\{(\\w+\\*?)\\}[\\s\\S]*?\\\\end\\{\\1\\}" options:0 error:&e];
+        /* 上游 markdown 吃掉块首反斜杠的形态：begin{cases}…\end{cases} */
+        gRxEnvBare = [NSRegularExpression regularExpressionWithPattern:
+                      @"\\\\?begin\\{(cases|array|matrix|pmatrix|bmatrix|vmatrix|Vmatrix|aligned|gathered|split)\\}[\\s\\S]*?\\\\?end\\{\\1\\}"
+                                                             options:0 error:&e];
     });
+}
+
+static BOOL GMFHasCJK(NSString *s) {
+    NSUInteger n = s.length;
+    for (NSUInteger i = 0; i < n; i++) {
+        unichar c = [s characterAtIndex:i];
+        if (c >= 0x4E00 && c <= 0x9FFF) return YES;
+    }
+    return NO;
 }
 
 static NSAttributedString *GMFSalvageText(NSAttributedString *attr, NSString *src) {
@@ -293,9 +306,23 @@ static NSAttributedString *GMFSalvageText(NSAttributedString *attr, NSString *sr
     collect(gRxDD);
     collect(gRxBracket);
     collect(gRxEnv);
+    collect(gRxEnvBare);
     if (ranges.count == 0) collect(gRxDollar);
-    if (ranges.count == 0 && [plain containsString:@"\\begin{"]) {
-        [ranges addObject:[NSValue valueWithRange:NSMakeRange(0, plain.length)]];
+
+    /* 裸 TeX 兜底：整段就是一条公式（没有 $ / \[ 定界符）。
+       markdown 把块首反斜杠吃掉后，形态是 left(… 或 begin{cases}…，
+       这种块本身不带中文，所以用「无 CJK」当护栏，避免把正文当公式重画。 */
+    if (ranges.count == 0) {
+        NSString *trimmed = [plain stringByTrimmingCharactersInSet:
+                             [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        BOOL bare = [trimmed hasPrefix:@"left("] || [trimmed hasPrefix:@"\\left"] ||
+                    [trimmed hasPrefix:@"begin{"] || [trimmed hasPrefix:@"\\begin{"] ||
+                    [trimmed hasPrefix:@"frac"] || [trimmed hasPrefix:@"\\frac"] ||
+                    [trimmed hasPrefix:@"sqrt"] || [trimmed hasPrefix:@"\\sqrt"];
+        if (!bare && [trimmed containsString:@"begin{"]) bare = YES;
+        if (bare && !GMFHasCJK(trimmed) && trimmed.length <= 3000) {
+            [ranges addObject:[NSValue valueWithRange:NSMakeRange(0, plain.length)]];
+        }
     }
     if (ranges.count == 0) return nil;
 

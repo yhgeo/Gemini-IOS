@@ -67,6 +67,7 @@ dispatch_queue_t dispatch_get_main_queue(void);
 dispatch_time_t dispatch_time(dispatch_time_t when, int64_t delta);
 void dispatch_after(dispatch_time_t when, dispatch_queue_t q, void (^block)(void));
 void dispatch_async(dispatch_queue_t q, void (^block)(void));
+dispatch_queue_t dispatch_get_global_queue(long identifier, unsigned long flags);
 void dispatch_once(dispatch_once_t *predicate, void (^block)(void));
 
 typedef const void *CFTypeRef;
@@ -80,6 +81,7 @@ typedef const struct __CFURL *CFURLRef;
 typedef const struct __CFString *CFStringRef;
 typedef struct __CFError *CFErrorRef;
 typedef unsigned char Boolean;
+typedef unsigned short unichar;
 void CFRelease(CFTypeRef cf);
 
 extern void NSLog(id fmt, ...);
@@ -121,6 +123,10 @@ extern void NSLog(id fmt, ...);
 - (NSString *)stringByAppendingPathExtension:(NSString *)s;
 - (BOOL)containsString:(NSString *)s;
 - (BOOL)hasPrefix:(NSString *)s;
+- (unichar)characterAtIndex:(NSUInteger)i;
+- (NSString *)stringByTrimmingCharactersInSet:(id)set;
+- (NSData *)dataUsingEncoding:(NSUInteger)enc;
+- (const char *)fileSystemRepresentation;
 - (BOOL)hasSuffix:(NSString *)s;
 - (BOOL)isEqualToString:(NSString *)s;
 - (NSString *)lowercaseString;
@@ -183,6 +189,7 @@ extern void NSLog(id fmt, ...);
 
 @interface NSMutableDictionary<K, V> : NSDictionary<K, V>
 + (instancetype)dictionary;
++ (instancetype)dictionaryWithDictionary:(NSDictionary *)d;
 - (void)addEntriesFromDictionary:(NSDictionary *)d;
 - (void)setObject:(V)o forKey:(K)k;
 - (void)setObject:(V)o forKeyedSubscript:(K)k;
@@ -216,6 +223,18 @@ extern void NSLog(id fmt, ...);
 @interface NSFileManager : NSObject
 + (NSFileManager *)defaultManager;
 - (BOOL)fileExistsAtPath:(NSString *)p;
+- (BOOL)createFileAtPath:(NSString *)p contents:(NSData *)d attributes:(id)a;
+@end
+
+@interface NSCharacterSet : NSObject
++ (NSCharacterSet *)whitespaceAndNewlineCharacterSet;
+@end
+
+@interface NSFileHandle : NSObject
++ (instancetype)fileHandleForWritingAtPath:(NSString *)p;
+- (unsigned long long)seekToEndOfFile;
+- (void)writeData:(NSData *)d;
+- (void)closeFile;
 @end
 
 @interface NSCache<KeyType, ObjectType> : NSObject
