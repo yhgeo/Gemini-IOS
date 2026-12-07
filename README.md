@@ -212,6 +212,7 @@ Gemini-IOS/
 
 | 版本 | 变更 |
 |---|---|
+| 2.4.0 | 删掉 `objc_getClassList`（在该 App 里必崩，Swift 单例元数据实例化段错误）；新增启动期命令探测：用 iosMath 自己试解析每个命令，3 级阶梯只删实测失败的，并做等价替换（`\iiint`→`\int`、`\qquad`→`\quad`、`\lt`→`<`、`\Longleftrightarrow`→`\Leftrightarrow`）；`aligned`/`split` 按正文 `&` 数量动态生成列格式；`\vert{}` 空组吞掉 |
 | 2.3.0 | 诊断改常驻心跳 `gmf-live.json`（无需手势）+ 注入时开启文件 App 共享 + 手势改双指双击 + 不再弹分享面板；salvage 增加 `UILabel/UITextView setText:` 与 `NSTextStorage setAttributedString:` 三条路径，单行标签抢救后自动放开行数 |
 | 2.2.0 | 修「块首反斜杠被 markdown 吞掉」导致整块不渲染（`left(` / `begin{cases}`）；salvage 认裸 TeX（`\|` 列格式、无定界符块）；诊断再抗崩：重活挪后台、progress 日志、信号处理器、取消全类方法转储；手势固定双指三击 |
 | 2.1.0 | 字体内嵌进 dylib（单文件注入）；修诊断闪退（classlist 越界 + 分段 @try + lite 兜底 + 异常落盘）；手势增加双指双击 |

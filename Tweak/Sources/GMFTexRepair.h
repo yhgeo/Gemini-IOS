@@ -27,4 +27,11 @@ int gmf_looks_like_tex(const char *s);
 /// 判断字符串里是否含 iosMath 明确不支持的构造，用于决定是否值得重试。
 int gmf_has_unsupported(const char *s);
 
+/// 运行期探测：把「iosMath 实测解析失败」的命令登记下来，
+/// 3 级阶梯只删这些，不再靠手写白名单猜。
+void gmf_reset_command_support(void);
+void gmf_set_command_support(const char *name, int supported);
+int  gmf_command_unsupported(const char *name);
+int  gmf_unsupported_count(void);
+
 #endif /* GMF_TEX_REPAIR_H */

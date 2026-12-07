@@ -71,6 +71,50 @@ static BOOL GMFParseOK(NSString *tex) {
     return gOrigBuild((id)builder, @selector(buildFromString:), tex) != nil;
 }
 
+/* 零参数命令探测表：只放「不需要参数」的命令，
+   有参数的命令（frac/sqrt/mathbf…）不能这么测，会被误判。 */
+static const char *kGMFProbeCmds[] = {
+    "qquad", "quad", "iiint", "iint", "oint", "int", "sum", "prod", "coprod",
+    "nabla", "partial", "infty", "aleph", "hbar", "ell", "wp", "Re", "Im",
+    "neq", "ne", "le", "leq", "ge", "geq", "approx", "equiv", "sim", "simeq",
+    "propto", "ll", "gg", "prec", "succ", "lt", "gt",
+    "cdot", "cdots", "ldots", "vdots", "ddots", "dots", "pm", "mp", "times",
+    "div", "ast", "star", "circ", "bullet", "oplus", "otimes", "perp", "parallel",
+    "leftrightarrow", "Leftrightarrow", "Longleftrightarrow", "longrightarrow",
+    "Longrightarrow", "rightarrow", "leftarrow", "Rightarrow", "Leftarrow",
+    "mapsto", "to", "uparrow", "downarrow", "updownarrow", "iff", "implies",
+    "alpha", "beta", "gamma", "delta", "epsilon", "varepsilon", "zeta", "eta",
+    "theta", "vartheta", "iota", "kappa", "lambda", "mu", "nu", "xi", "pi",
+    "varpi", "rho", "sigma", "tau", "upsilon", "phi", "varphi", "chi", "psi", "omega",
+    "Gamma", "Delta", "Theta", "Lambda", "Xi", "Pi", "Sigma", "Upsilon",
+    "Phi", "Psi", "Omega",
+    "forall", "exists", "nexists", "in", "notin", "subset", "subseteq",
+    "supset", "supseteq", "cup", "cap", "emptyset", "varnothing",
+    "angle", "triangle", "land", "lor", "neg", "lnot",
+    "langle", "rangle", "lvert", "rvert", "lVert", "rVert", "vert", "Vert",
+    "backslash", "prime", "surd", "top", "bot",
+    "sin", "cos", "tan", "cot", "sec", "log", "ln", "lg", "exp",
+    "lim", "max", "min", "det", "gcd", "sup", "inf",
+    NULL
+};
+
+static void GMFProbeMathSupport(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        gmf_reset_command_support();
+        NSMutableArray *bad = [NSMutableArray array];
+        for (int i = 0; kGMFProbeCmds[i]; i++) {
+            NSString *probe = [NSString stringWithFormat:@"a\\%s b", kGMFProbeCmds[i]];
+            BOOL ok = GMFParseOK(probe);
+            gmf_set_command_support(kGMFProbeCmds[i], ok ? 1 : 0);
+            if (!ok) [bad addObject:[NSString stringWithUTF8String:kGMFProbeCmds[i]]];
+        }
+        GMFBump(@"probe.done");
+        GMFLogEvent(@"probe", @"unsupported",
+                    [bad componentsJoinedByString:@" "], nil, (int)bad.count);
+    });
+}
+
 static NSCache *GMFCache(void) {
     static NSCache *c;
     static dispatch_once_t once;
@@ -86,6 +130,7 @@ static NSCache *GMFCache(void) {
 static NSString *GMFRepair(NSString *tex, int *outStage) {
     if (outStage) *outStage = -1;
     if (!tex.length) return nil;
+    GMFProbeMathSupport();
 
     id cached = [GMFCache() objectForKey:tex];
     if (cached) {
@@ -138,10 +183,20 @@ static id gmf_buildFromString(id self, SEL _cmd, NSString *str) {
 }
 
 static id gmf_buildFromStringError(id self, SEL _cmd, NSString *str, NSError **err) {
-    id r = gOrigBuildErr ? gOrigBuildErr(self, _cmd, str, err) : nil;
+    NSError *firstErr = nil;
+    id r = nil;
+    if (gOrigBuildErr) {
+        r = err ? gOrigBuildErr(self, _cmd, str, err)
+                : gOrigBuildErr(self, _cmd, str, &firstErr);
+    }
     if (r || !str.length) return r;
 
     GMFBump(@"builder.fail");
+    NSString *errText = nil;
+    @try {
+        NSError *e0 = err ? *err : firstErr;
+        if (e0) errText = [NSString stringWithFormat:@"ERR: %@", e0.localizedDescription];
+    } @catch (NSException *e) {}
     int stage = -1;
     NSString *fixed = GMFRepair(str, &stage);
     if (fixed && ![fixed isEqualToString:str]) {
@@ -154,7 +209,7 @@ static id gmf_buildFromStringError(id self, SEL _cmd, NSString *str, NSError **e
             return r2;
         }
     }
-    GMFLogEvent(@"fail", @"builderError", str, nil, -1);
+    GMFLogEvent(@"fail", @"builderError", str, errText, -1);
     return r;
 }
 

@@ -185,6 +185,60 @@ static int read_delim(const char *s, size_t *i, char *out, size_t outsz) {
 }
 
 /* ------------------------------------------------------------------ */
+#pragma mark - 运行期探测出的「iosMath 不支持」命令表
+
+#define GMF_MAX_UNSUPPORTED 256
+
+static char gUnsupported[GMF_MAX_UNSUPPORTED][24];
+static int  gUnsupportedCount = 0;
+
+void gmf_reset_command_support(void) {
+    gUnsupportedCount = 0;
+}
+
+void gmf_set_command_support(const char *name, int supported) {
+    if (supported || !name || !name[0]) return;
+    if (gUnsupportedCount >= GMF_MAX_UNSUPPORTED) return;
+    size_t n = strlen(name);
+    if (n >= sizeof gUnsupported[0]) n = sizeof gUnsupported[0] - 1;
+    memcpy(gUnsupported[gUnsupportedCount], name, n);
+    gUnsupported[gUnsupportedCount][n] = 0;
+    gUnsupportedCount++;
+}
+
+int gmf_command_unsupported(const char *name) {
+    if (!name) return 0;
+    for (int i = 0; i < gUnsupportedCount; i++) {
+        if (!strcmp(gUnsupported[i], name)) return 1;
+    }
+    return 0;
+}
+
+int gmf_unsupported_count(void) { return gUnsupportedCount; }
+
+/// 探测失败时的等价替换（挑 iosMath 更可能认识的写法）
+static const char *gmf_fallback_for(const char *name) {
+    if (!strcmp(name, "lt")) return "<";
+    if (!strcmp(name, "gt")) return ">";
+    if (!strcmp(name, "Longleftrightarrow")) return "\\Leftrightarrow";
+    if (!strcmp(name, "Longrightarrow")) return "\\Rightarrow";
+    if (!strcmp(name, "Longleftarrow")) return "\\Leftarrow";
+    if (!strcmp(name, "longrightarrow")) return "\\rightarrow";
+    if (!strcmp(name, "longleftarrow")) return "\\leftarrow";
+    if (!strcmp(name, "longleftrightarrow")) return "\\leftrightarrow";
+    if (!strcmp(name, "iiint") || !strcmp(name, "iint")) return "\\int";
+    if (!strcmp(name, "qquad")) return "\\quad";
+    if (!strcmp(name, "cdots") || !strcmp(name, "vdots") || !strcmp(name, "ddots")) return "\\ldots";
+    if (!strcmp(name, "neq")) return "\\ne";
+    if (!strcmp(name, "le")) return "\\leq";
+    if (!strcmp(name, "ge")) return "\\geq";
+    if (!strcmp(name, "varnothing")) return "\\emptyset";
+    if (!strcmp(name, "lvert") || !strcmp(name, "rvert") || !strcmp(name, "vert")) return "|";
+    if (!strcmp(name, "lVert") || !strcmp(name, "rVert") || !strcmp(name, "Vert")) return "\\|";
+    return NULL;
+}
+
+/* ------------------------------------------------------------------ */
 #pragma mark - iosMath 支持的命令白名单
 
 static const char *kWhitelist =
@@ -210,7 +264,9 @@ static const char *kWhitelist =
     "lbrace rbrace lbrack rbrack langle rangle lvert rvert lVert rVert vert Vert backslash "
     "prime surd top bot flat natural sharp checkmark degree "
     "begin end matrix pmatrix bmatrix Bmatrix vmatrix Vmatrix array cases aligned gathered split "
-    "choose atop above over brace brack colon";
+    "choose atop above over brace brack colon "
+    "sin cos tan cot sec arcsin arccos arctan sinh cosh tanh log ln lg exp "
+    "lim limsup liminf max min sup inf det dim ker deg gcd hom arg Pr";
 
 static int in_whitelist(const char *name) {
     size_t nl = strlen(name);
@@ -275,6 +331,26 @@ static int gmf_leading_command_len(const char *s, size_t *out_len) {
 
 /* ------------------------------------------------------------------ */
 #pragma mark - 主重写
+
+/// 数一段正文里每行最多的单元格数（& 分隔，\\ 换行）
+static int gmf_count_columns(const char *s, size_t start, size_t end) {
+    int maxcols = 1, cols = 1;
+    for (size_t i = start; i < end && s[i]; i++) {
+        if (s[i] == '\\' && i + 1 < end) {
+            if (s[i + 1] == '\\') {
+                if (cols > maxcols) maxcols = cols;
+                cols = 1;
+                i++;
+                continue;
+            }
+            i++;
+            continue;
+        }
+        if (s[i] == '&') cols++;
+    }
+    if (cols > maxcols) maxcols = cols;
+    return maxcols;
+}
 
 static char *rewrite(const char *src, int stage) {
     sb_t o;
@@ -385,9 +461,14 @@ static char *rewrite(const char *src, int stage) {
         }
 
         if (!strcmp(name, "vert") || !strcmp(name, "lvert") || !strcmp(name, "rvert")) {
-            /* \vert 紧跟一个裸 | 时只留一个，避免 ||A| 这种双竖线 */
+            /* \vert 紧跟裸 | 或空组 {} 时一并吞掉：\vert{}A\vert{} → |A| */
             size_t p = skip_ws(src, i);
-            if (src[p] == '|') i = p + 1;
+            if (src[p] == '|') {
+                i = p + 1;
+            } else if (src[p] == '{') {
+                size_t st, ln;
+                if (read_group(src, &p, &st, &ln) && ln == 0) i = p;
+            }
             sb_putc(&o, '|');
             continue;
         }
@@ -490,7 +571,22 @@ static char *rewrite(const char *src, int stage) {
 
                 if (!strcmp(env, "aligned") || !strcmp(env, "split") ||
                     !strcmp(env, "eqnarray") || !strcmp(env, "eqnarray*")) {
-                    sb_puts(&o, is_begin ? "\\begin{array}{rl}" : "\\end{array}");
+                    if (is_begin) {
+                        /* aligned 的列数必须按正文里的 & 数量算，
+                           写死 {rl} 遇到 4 段（&= ... &\Longleftrightarrow& ...）就会越列报错 */
+                        char endtag[64];
+                        snprintf(endtag, sizeof endtag, "\\end{%s}", env);
+                        const char *e = strstr(src + p, endtag);
+                        size_t body_end = e ? (size_t)(e - src) : n;
+                        int cols = gmf_count_columns(src, p, body_end);
+                        if (cols < 1) cols = 2;
+                        if (cols > 8) cols = 8;
+                        sb_puts(&o, "\\begin{array}{");
+                        for (int k = 0; k < cols; k++) sb_putc(&o, 'l');
+                        sb_putc(&o, '}');
+                    } else {
+                        sb_puts(&o, "\\end{array}");
+                    }
                     i = p;
                     continue;
                 }
@@ -750,7 +846,18 @@ static char *rewrite(const char *src, int stage) {
             }
         }
 
-        /* ================= 3 级：白名单外一律降级 ================= */
+        /* ================= 3 级：探测失败 / 白名单外一律降级 ================= */
+        if (stage >= 3 && gmf_command_unsupported(name)) {
+            const char *alt = gmf_fallback_for(name);
+            if (alt) {
+                sb_puts(&o, alt);
+            } else if (!strcmp(name, "quad") || !strcmp(name, "qquad")) {
+                sb_putc(&o, ' ');
+            } else {
+                sb_puts(&o, name);        /* 去掉反斜杠，至少当字母渲染 */
+            }
+            continue;
+        }
         if (stage >= 3 && !in_whitelist(name)) {
             sb_puts(&o, name);
             continue;

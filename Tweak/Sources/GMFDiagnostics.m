@@ -227,25 +227,25 @@ void GMFBootCheck(void) {
 /* ------------------------------------------------------------------ */
 #pragma mark - 类枚举（只取名字，不碰方法表）
 
-static NSArray<NSString *> *GMFAllClassNames(void) {
-    int cap = objc_getClassList(NULL, 0);
-    if (cap <= 0) return @[];
+/* 注意：objc_getClassList 在这个 App 里必崩（实测 SIGSEGV，
+   栈底是 swift_getSingletonMetadata）——遍历到 Swift 单例类时触发元数据实例化。
+   所以这里彻底不用全类枚举，改成固定候选名单 + NSClassFromString。 */
 
-    Class *buf = (Class *)calloc((size_t)cap, sizeof(Class));
-    if (!buf) return @[];
-
-    int got = objc_getClassList(buf, cap);
-    if (got > cap) got = cap;          /* 返回值是类总数，可能比 cap 大 */
-    if (got < 0) got = 0;
-
-    NSMutableArray<NSString *> *out = [NSMutableArray arrayWithCapacity:(NSUInteger)got];
-    for (int i = 0; i < got; i++) {
-        const char *nm = class_getName(buf[i]);
-        if (!nm) continue;
-        NSString *s = [NSString stringWithUTF8String:nm];
-        if (s) [out addObject:s];
+static NSArray<NSString *> *GMFMathClassNames(void) {
+    static NSArray *cands = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cands = @[@"ROBChatCellLatexView", @"ROBChatLatexBlockCell", @"ROBParagraphParser",
+                  @"ROBMathFontLoader", @"ROBIOSMathUILabelWrapper", @"ROBIOSMathUILabelWrapperImpl",
+                  @"ROBINLatexBlock", @"ROBINLatexAnnotation", @"ROBLatexTextAttachment",
+                  @"ROBMarkdownEditorViewController", @"MTMathListBuilder", @"MTMathUILabel",
+                  @"MTMathListDisplay", @"MTMathList", @"MTMathTable", @"MTFontManager",
+                  @"MTMathAtomFactory", @"MTMathStyle", @"MTMathSpace", @"MTMathColor"];
+    });
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *n in cands) {
+        if (NSClassFromString(n)) [out addObject:n];
     }
-    free(buf);
     return out;
 }
 
@@ -306,18 +306,6 @@ static NSDictionary *GMFKnownClassDump(void) {
     return out;
 }
 
-/// 只给名字，不转储方法 —— 用来发现新挂点，成本极低
-static NSArray<NSString *> *GMFMathClassNames(void) {
-    NSArray *needles = @[@"Latex", @"Math", @"Katex", @"KaTeX", @"Markdown", @"Paragraph"];
-    NSMutableArray *out = [NSMutableArray array];
-    for (NSString *name in GMFAllClassNames()) {
-        if (out.count >= 80) break;
-        for (NSString *k in needles) {
-            if ([name containsString:k]) { [out addObject:name]; break; }
-        }
-    }
-    return out;
-}
 
 /* ------------------------------------------------------------------ */
 #pragma mark - 视图树（浅层，主线程）
