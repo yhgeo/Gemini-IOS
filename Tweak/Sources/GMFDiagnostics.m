@@ -156,6 +156,75 @@ static void GMFInstallSignalHandlers(void) {
 }
 
 /* ------------------------------------------------------------------ */
+#pragma mark - 启动自检 / 安全模式
+
+static BOOL gSafeMode = NO;
+
+BOOL GMFSafeMode(void) { return gSafeMode; }
+
+static NSString *GMFBootPendingPath(void) {
+    return [GMFDocsPath() stringByAppendingPathComponent:@"gmf-boot.pending"];
+}
+
+static NSString *GMFSafeLockPath(void) {
+    return [GMFDocsPath() stringByAppendingPathComponent:@"gmf-safe.lock"];
+}
+
+void GMFBootCheck(void) {
+    @try {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *pending = GMFBootPendingPath();
+        NSString *lock = GMFSafeLockPath();
+
+        /* 上次启动留下了 pending，说明没活过 10 秒 —— 判崩溃，锁 3 次安全模式 */
+        if ([fm fileExistsAtPath:pending]) {
+            [fm removeItemAtPath:pending error:NULL];
+            [@"3" writeToFile:lock atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+            GMFBump(@"boot.crashDetected");
+        }
+
+        if ([fm fileExistsAtPath:lock]) {
+            NSString *v = [NSString stringWithContentsOfFile:lock
+                                                    encoding:NSUTF8StringEncoding
+                                                       error:NULL];
+            NSInteger n = v.integerValue;
+            gSafeMode = (n > 0);
+            if (!gSafeMode) [fm removeItemAtPath:lock error:NULL];
+        }
+
+        [fm createFileAtPath:pending contents:[NSData data] attributes:nil];
+        GMFBump(gSafeMode ? @"boot.safeMode" : @"boot.normal");
+
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10.0 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            @try {
+                NSFileManager *m = [NSFileManager defaultManager];
+                [m removeItemAtPath:GMFBootPendingPath() error:NULL];
+                if (gSafeMode) {
+                    NSString *lp = GMFSafeLockPath();
+                    NSString *v = [NSString stringWithContentsOfFile:lp
+                                                            encoding:NSUTF8StringEncoding
+                                                               error:NULL];
+                    NSInteger n = v.integerValue - 1;
+                    if (n <= 0) {
+                        [m removeItemAtPath:lp error:NULL];
+                        GMFBump(@"boot.safeModeCleared");
+                    } else {
+                        [@(n).stringValue writeToFile:lp
+                                           atomically:YES
+                                             encoding:NSUTF8StringEncoding
+                                                error:NULL];
+                    }
+                }
+                GMFBump(@"boot.alive10s");
+            } @catch (NSException *e) {}
+        });
+    } @catch (NSException *e) {
+        NSLog(@"[GMF] bootCheck exception: %@", e.reason);
+    }
+}
+
+/* ------------------------------------------------------------------ */
 #pragma mark - 类枚举（只取名字，不碰方法表）
 
 static NSArray<NSString *> *GMFAllClassNames(void) {
@@ -385,7 +454,11 @@ static BOOL GMFWriteJSON(NSDictionary *report, NSString *path) {
 /* ------------------------------------------------------------------ */
 #pragma mark - 导出
 
-static NSDictionary *GMFLiveSections(NSArray *tree) {
+/* 铁律：UIKit 只能在主线程碰。
+   UIScreen / UITraitCollection / UIFont 全部在主线程抓成普通字典，
+   后台队列只做反射 + JSON —— 上一版就是在这里崩的（启动 3s 后必崩）。 */
+
+static NSDictionary *GMFMainSnapshot(BOOL withTree, NSArray **outTree) {
     NSMutableDictionary *r = [NSMutableDictionary dictionary];
     @try {
         [r addEntriesFromDictionary:GMFEnvSection()];
@@ -398,43 +471,85 @@ static NSDictionary *GMFLiveSections(NSArray *tree) {
 
         r[@"fontProbe"] = GMFFontSection();
         r[@"prefs"] = GMFPrefsSection();
-        r[@"classes"] = GMFKnownClassDump();
-        r[@"mathClassNames"] = GMFMathClassNames();
-        if (tree) r[@"viewTree"] = tree;
+
+        if (withTree) {
+            NSMutableArray *tree = [NSMutableArray array];
+            GMFWalkView(GMFKeyWindow(), 0, tree);
+            r[@"viewTree"] = tree;
+            if (outTree) *outTree = tree;
+        }
     } @catch (NSException *e) {
-        r[@"error"] = e.reason ?: @"sections";
+        r[@"snapshotError"] = e.reason ?: @"snapshot";
     }
     return r;
 }
 
-/// 常驻心跳：不需要手势，App 里只要发生过公式处理就会自动更新 gmf-live.json
+/// 后台补上反射部分（纯 ObjC runtime，不碰 UIKit）
+static void GMFAppendReflection(NSMutableDictionary *r) {
+    @try { r[@"classes"] = GMFKnownClassDump(); }
+    @catch (NSException *e) { r[@"classes"] = @{ @"error": e.reason ?: @"" }; }
+
+    @try { r[@"mathClassNames"] = GMFMathClassNames(); }
+    @catch (NSException *e) { r[@"mathClassNames"] = @[@"<exception>"]; }
+}
+
+/// 尽力镜像一份到「文件」App 一定能看到的地方（TrollStore 的 platform-application 权限下可写）
+static void GMFMirror(NSString *path) {
+    if (!path.length) return;
+    NSArray *dirs = @[
+        @"/var/mobile/Documents",
+        @"/var/mobile/Library/Mobile Documents/com~apple~CloudDocs",
+    ];
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *d in dirs) {
+        @try {
+            if (![fm fileExistsAtPath:d]) continue;
+            NSString *dest = [d stringByAppendingPathComponent:[path lastPathComponent]];
+            [fm removeItemAtPath:dest error:NULL];
+            if ([fm copyItemAtPath:path toPath:dest error:NULL]) {
+                GMFBump(@"diag.mirror");
+                NSLog(@"[GMF] mirrored → %@", dest);
+            }
+        } @catch (NSException *e) {}
+    }
+}
+
+/// 常驻心跳：主线程抓快照，后台写文件。不按手势也一定有文件。
 static NSDictionary *gLastCounters = nil;
 
 static void GMFWriteLive(void) {
+    if (![NSThread isMainThread]) return;
+
     @autoreleasepool {
         NSDictionary *counters = GMFCounterSnapshot();
         if (gLastCounters && [gLastCounters isEqualToDictionary:counters]) return;
         gLastCounters = counters;
-        GMFProgress("live");
+
+        NSDictionary *snap = GMFMainSnapshot(NO, NULL);
+        GMFProgress("live-snapshot");
 
         dispatch_async(dispatch_get_global_queue(0, 0), ^{
             @autoreleasepool {
-                NSDictionary *r = GMFLiveSections(nil);
+                NSMutableDictionary *rep = [snap mutableCopy];
+                GMFAppendReflection(rep);
                 NSString *p = [GMFDocsPath() stringByAppendingPathComponent:@"gmf-live.json"];
-                BOOL ok = GMFWriteJSON(r, p);
+                BOOL ok = GMFWriteJSON(rep, p);
                 GMFProgress(ok ? "live-written" : "live-failed");
+                if (ok) GMFMirror(p);
             }
         });
     }
 }
 
 void GMFStartAutoReport(void) {
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6.0 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        GMFWriteLive();
+        @try { GMFWriteLive(); } @catch (NSException *e) {}
         [NSTimer scheduledTimerWithTimeInterval:10.0
                                         repeats:YES
-                                          block:^(NSTimer *t) { GMFWriteLive(); }];
+                                          block:^(NSTimer *t) {
+            @try { GMFWriteLive(); } @catch (NSException *e) {}
+        }];
     });
 }
 
@@ -466,20 +581,21 @@ static void GMFShowAlert(NSString *path) {
 
 void GMFPresentDiagnostics(void) {
     if (gInDiagnostics) return;
+    if (![NSThread isMainThread]) return;
     gInDiagnostics = YES;
     GMFProgress("gesture");
 
-    /* 主线程只抓一份视图树，其余全在后台 */
-    NSMutableArray *tree = [NSMutableArray array];
-    GMFWalkView(GMFKeyWindow(), 0, tree);
-    GMFProgress("tree");
+    NSDictionary *snap = GMFMainSnapshot(YES, NULL);
+    GMFProgress("snapshot");
 
     dispatch_async(dispatch_get_global_queue(0, 0), ^{
         @autoreleasepool {
-            NSDictionary *r = GMFLiveSections(tree);
+            NSMutableDictionary *rep = [snap mutableCopy];
+            GMFAppendReflection(rep);
             NSString *p = GMFFilePath(@"gmf-diag");
-            BOOL ok = GMFWriteJSON(r, p);
+            BOOL ok = GMFWriteJSON(rep, p);
             GMFProgress(ok ? "diag-written" : "diag-failed");
+            if (ok) GMFMirror(p);
 
             dispatch_async(dispatch_get_main_queue(), ^{
                 GMFShowAlert(ok ? p : @"写入失败，见 Documents/gmf-diag-progress.log");
@@ -499,6 +615,7 @@ static void GMFExceptionHandler(NSException *e) {
                          [[e callStackSymbols] componentsJoinedByString:@"\n"]];
         NSString *p = [GMFDocsPath() stringByAppendingPathComponent:@"gmf-crash-exception.log"];
         [txt writeToFile:p atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        GMFMirror(p);
         NSLog(@"[GMF] crash log: %@", p);
     } @catch (NSException *ignored) {}
 }

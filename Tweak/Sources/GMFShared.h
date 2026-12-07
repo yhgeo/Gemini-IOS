@@ -11,8 +11,8 @@
 #import <Foundation/Foundation.h>
 #include <stddef.h>
 
-#define GMF_VERSION "1.3.0"
-#define GMF_BUILD   "4"
+#define GMF_VERSION "1.5.0"
+#define GMF_BUILD   "6"
 
 /// 编译期内嵌的字体（tools/embed_font.py 生成）。weak：没生成也能编过。
 extern const unsigned char gmf_font_otf[] __attribute__((weak));
@@ -47,5 +47,11 @@ void GMFInstallExceptionHandler(void);
 
 /// 常驻心跳：启动 3s 后 + 每 10s 更新 Documents/gmf-live.json（无需手势）
 void GMFStartAutoReport(void);
+
+/// 启动自检：上次没活过 10 秒就判定崩溃，自动进入安全模式（跳过最激进的 salvage）
+void GMFBootCheck(void);
+
+/// 安全模式（崩溃后自动开启，连续 3 次正常启动后自动解除）
+BOOL GMFSafeMode(void);
 
 #endif /* GMF_SHARED_H */

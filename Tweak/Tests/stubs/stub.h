@@ -51,6 +51,12 @@ static inline NSRange NSMakeRange(NSUInteger l, NSUInteger n) { NSRange r = {l, 
 static inline NSUInteger NSMaxRange(NSRange r) { return r.location + r.length; }
 #define NSNotFound ((NSInteger)0x7fffffffffffffffL)
 #define CGFLOAT_MAX 1.7976931348623157e+308
+#ifndef MIN
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#endif
+#ifndef MAX
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#endif
 
 typedef NSInteger NSComparisonResult;
 enum { NSOrderedAscending = -1, NSOrderedSame = 0, NSOrderedDescending = 1 };
@@ -113,6 +119,7 @@ extern void NSLog(id fmt, ...);
 
 @interface NSString : NSObject
 @property (readonly) NSUInteger length;
+@property (readonly) NSInteger integerValue;
 @property (readonly) const char *UTF8String;
 + (instancetype)stringWithUTF8String:(const char *)s;
 + (instancetype)stringWithFormat:(NSString *)fmt, ...;
@@ -124,6 +131,7 @@ extern void NSLog(id fmt, ...);
 - (NSString *)stringByAppendingPathExtension:(NSString *)s;
 - (BOOL)containsString:(NSString *)s;
 - (BOOL)hasPrefix:(NSString *)s;
++ (instancetype)stringWithContentsOfFile:(NSString *)p encoding:(NSUInteger)e error:(NSError **)err;
 - (unichar)characterAtIndex:(NSUInteger)i;
 - (NSString *)stringByTrimmingCharactersInSet:(id)set;
 - (NSData *)dataUsingEncoding:(NSUInteger)enc;
@@ -152,6 +160,7 @@ extern void NSLog(id fmt, ...);
 + (NSNumber *)numberWithDouble:(double)v;
 + (NSNumber *)numberWithBool:(BOOL)v;
 @property (readonly) NSInteger integerValue;
+@property (readonly) NSString *stringValue;
 @property (readonly) NSUInteger unsignedIntegerValue;
 @property (readonly) BOOL boolValue;
 @property (readonly) double doubleValue;
@@ -227,6 +236,12 @@ extern void NSLog(id fmt, ...);
 + (NSFileManager *)defaultManager;
 - (BOOL)fileExistsAtPath:(NSString *)p;
 - (BOOL)createFileAtPath:(NSString *)p contents:(NSData *)d attributes:(id)a;
+- (BOOL)removeItemAtPath:(NSString *)p error:(NSError **)e;
+- (BOOL)copyItemAtPath:(NSString *)a toPath:(NSString *)b error:(NSError **)e;
+@end
+
+@interface NSThread : NSObject
++ (BOOL)isMainThread;
 @end
 
 @interface NSCharacterSet : NSObject
@@ -262,6 +277,7 @@ extern void NSLog(id fmt, ...);
 @end
 
 @interface NSData : NSObject
++ (instancetype)data;
 @property (readonly) NSUInteger length;
 - (BOOL)writeToFile:(NSString *)p atomically:(BOOL)a;
 @end
