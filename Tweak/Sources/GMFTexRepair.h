@@ -34,4 +34,9 @@ void gmf_set_command_support(const char *name, int supported);
 int  gmf_command_unsupported(const char *name);
 int  gmf_unsupported_count(void);
 
+/// 环境 / 带参命令的能力探测（array / matrix / cases / aligned / null-delim / dfrac …）
+void gmf_reset_features(void);
+void gmf_set_feature(const char *key, int ok);
+int  gmf_feature(const char *key);
+
 #endif /* GMF_TEX_REPAIR_H */

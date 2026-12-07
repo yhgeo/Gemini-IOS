@@ -226,7 +226,8 @@ static const char *gmf_fallback_for(const char *name) {
     if (!strcmp(name, "longrightarrow")) return "\\rightarrow";
     if (!strcmp(name, "longleftarrow")) return "\\leftarrow";
     if (!strcmp(name, "longleftrightarrow")) return "\\leftrightarrow";
-    if (!strcmp(name, "iiint") || !strcmp(name, "iint")) return "\\int";
+    if (!strcmp(name, "iiint")) return "\\int\\int\\int";
+    if (!strcmp(name, "iint")) return "\\int\\int";
     if (!strcmp(name, "qquad")) return "\\quad";
     if (!strcmp(name, "cdots") || !strcmp(name, "vdots") || !strcmp(name, "ddots")) return "\\ldots";
     if (!strcmp(name, "neq")) return "\\ne";
@@ -331,6 +332,169 @@ static int gmf_leading_command_len(const char *s, size_t *out_len) {
 
 /* ------------------------------------------------------------------ */
 #pragma mark - 主重写
+
+
+/* ------------------------------------------------------------------ */
+#pragma mark - 运行期特征表（环境 / 带参命令是否被 iosMath 支持）
+
+#define GMF_MAX_FEATURES 48
+
+static char gFeatKey[GMF_MAX_FEATURES][20];
+static int  gFeatVal[GMF_MAX_FEATURES];
+static int  gFeatCount = 0;
+
+void gmf_reset_features(void) { gFeatCount = 0; }
+
+void gmf_set_feature(const char *key, int ok) {
+    if (!key || !key[0]) return;
+    for (int i = 0; i < gFeatCount; i++) {
+        if (!strcmp(gFeatKey[i], key)) { gFeatVal[i] = ok ? 1 : 0; return; }
+    }
+    if (gFeatCount >= GMF_MAX_FEATURES) return;
+    size_t n = strlen(key);
+    if (n >= sizeof gFeatKey[0]) n = sizeof gFeatKey[0] - 1;
+    memcpy(gFeatKey[gFeatCount], key, n);
+    gFeatKey[gFeatCount][n] = 0;
+    gFeatVal[gFeatCount] = ok ? 1 : 0;
+    gFeatCount++;
+}
+
+/* 没探测过的按「支持」处理，保持原样最安全 */
+int gmf_feature(const char *key) {
+    if (!key) return 1;
+    for (int i = 0; i < gFeatCount; i++) {
+        if (!strcmp(gFeatKey[i], key)) return gFeatVal[i];
+    }
+    return 1;
+}
+
+static const char *gmf_matrix_delim_open(const char *env) {
+    if (!strcmp(env, "pmatrix")) return "(";
+    if (!strcmp(env, "bmatrix")) return "[";
+    if (!strcmp(env, "Bmatrix")) return "\\{";
+    if (!strcmp(env, "vmatrix")) return "|";
+    if (!strcmp(env, "Vmatrix")) return "\\|";
+    return NULL;
+}
+
+static const char *gmf_matrix_delim_close(const char *env) {
+    if (!strcmp(env, "pmatrix")) return ")";
+    if (!strcmp(env, "bmatrix")) return "]";
+    if (!strcmp(env, "Bmatrix")) return "\\}";
+    if (!strcmp(env, "vmatrix")) return "|";
+    if (!strcmp(env, "Vmatrix")) return "\\|";
+    return NULL;
+}
+
+static int gmf_is_matrix_env(const char *env) {
+    return !strcmp(env, "matrix") || !strcmp(env, "smallmatrix") ||
+           !strcmp(env, "pmatrix") || !strcmp(env, "bmatrix") ||
+           !strcmp(env, "Bmatrix") || !strcmp(env, "vmatrix") ||
+           !strcmp(env, "Vmatrix");
+}
+
+static int gmf_is_aligned_env(const char *env) {
+    return !strcmp(env, "aligned") || !strcmp(env, "split") ||
+           !strcmp(env, "eqnarray") || !strcmp(env, "eqnarray*");
+}
+
+/// 开环境：原生支持就原样，不支持就按 matrix 家族降级
+static void gmf_env_open(const char *env, const char *spec, int cols, sb_t *o) {
+    if (!strcmp(env, "array") || !strcmp(env, "tabular")) {
+        if (gmf_feature("array")) {
+            sb_puts(o, "\\begin{array}{");
+            sb_puts(o, spec);
+            sb_putc(o, '}');
+        } else {
+            sb_puts(o, "\\begin{matrix}");
+        }
+        return;
+    }
+    if (gmf_is_matrix_env(env)) {
+        if (gmf_feature("matrix")) {
+            const char *ld = gmf_matrix_delim_open(env);
+            if (ld) { sb_puts(o, "\\left"); sb_puts(o, ld); }
+            sb_puts(o, "\\begin{matrix}");
+        } else {
+            sb_puts(o, "\\begin{");
+            sb_puts(o, env);
+            sb_putc(o, '}');
+        }
+        return;
+    }
+    if (!strcmp(env, "cases")) {
+        if (gmf_feature("cases")) { sb_puts(o, "\\begin{cases}"); return; }
+        if (gmf_feature("null-delim")) sb_puts(o, "\\left\\{");
+        else sb_puts(o, "\\{");
+        if (gmf_feature("array")) sb_puts(o, "\\begin{array}{ll}");
+        else sb_puts(o, "\\begin{matrix}");
+        return;
+    }
+    if (gmf_is_aligned_env(env) || !strcmp(env, "alignedat")) {
+        if (gmf_feature("aligned")) {
+            sb_puts(o, "\\begin{");
+            sb_puts(o, env);
+            sb_putc(o, '}');
+            return;
+        }
+        if (gmf_feature("array")) {
+            sb_puts(o, "\\begin{array}{");
+            int n2 = cols > 0 ? cols : 2;
+            if (n2 > 8) n2 = 8;
+            for (int k = 0; k < n2; k++) sb_putc(o, 'l');
+            sb_putc(o, '}');
+            return;
+        }
+        sb_puts(o, "\\begin{matrix}");
+        return;
+    }
+    /* gathered / 未知环境 */
+    if (!strcmp(env, "gathered") && gmf_feature("gathered")) {
+        sb_puts(o, "\\begin{gathered}");
+        return;
+    }
+    sb_puts(o, "\\begin{matrix}");
+}
+
+static void gmf_env_close(const char *env, sb_t *o) {
+    if (!strcmp(env, "array") || !strcmp(env, "tabular")) {
+        sb_puts(o, gmf_feature("array") ? "\\end{array}" : "\\end{matrix}");
+        return;
+    }
+    if (gmf_is_matrix_env(env)) {
+        if (gmf_feature("matrix")) {
+            const char *rd = gmf_matrix_delim_close(env);
+            sb_puts(o, "\\end{matrix}");
+            if (rd) { sb_puts(o, "\\right"); sb_puts(o, rd); }
+        } else {
+            sb_puts(o, "\\end{");
+            sb_puts(o, env);
+            sb_putc(o, '}');
+        }
+        return;
+    }
+    if (!strcmp(env, "cases")) {
+        if (gmf_feature("cases")) { sb_puts(o, "\\end{cases}"); return; }
+        sb_puts(o, gmf_feature("array") ? "\\end{array}" : "\\end{matrix}");
+        if (gmf_feature("null-delim")) sb_puts(o, "\\right.");
+        return;
+    }
+    if (gmf_is_aligned_env(env) || !strcmp(env, "alignedat")) {
+        if (gmf_feature("aligned")) {
+            sb_puts(o, "\\end{");
+            sb_puts(o, env);
+            sb_putc(o, '}');
+            return;
+        }
+        sb_puts(o, gmf_feature("array") ? "\\end{array}" : "\\end{matrix}");
+        return;
+    }
+    if (!strcmp(env, "gathered") && gmf_feature("gathered")) {
+        sb_puts(o, "\\end{gathered}");
+        return;
+    }
+    sb_puts(o, "\\end{matrix}");
+}
 
 /// 数一段正文里每行最多的单元格数（& 分隔，\\ 换行）
 static int gmf_count_columns(const char *s, size_t start, size_t end) {
@@ -502,7 +666,7 @@ static char *rewrite(const char *src, int stage) {
             continue;
         }
 
-        /* ================= 1 级：环境 ================= */
+        /* ================= 1 级：环境（按探测结果决定降到哪个环境） ================= */
         if (!strcmp(name, "begin") || !strcmp(name, "end")) {
             if (stage < 1) {                       /* 0 级只归一化，不动环境 */
                 sb_putc(&o, '\\');
@@ -521,102 +685,43 @@ static char *rewrite(const char *src, int stage) {
             memcpy(env, src + st, el);
             env[el] = 0;
 
-            if (stage >= 1) {
-                const char *ld = NULL, *rd = NULL;
-                int is_matrix = 0;
-
-                if (!strcmp(env, "pmatrix"))      { ld = "(";  rd = ")";  is_matrix = 1; }
-                else if (!strcmp(env, "bmatrix")) { ld = "[";  rd = "]";  is_matrix = 1; }
-                else if (!strcmp(env, "Bmatrix")) { ld = "\\{"; rd = "\\}"; is_matrix = 1; }
-                else if (!strcmp(env, "vmatrix")) { ld = "|";  rd = "|";  is_matrix = 1; }
-                else if (!strcmp(env, "Vmatrix")) { ld = "\\|"; rd = "\\|"; is_matrix = 1; }
-                else if (!strcmp(env, "matrix") || !strcmp(env, "smallmatrix")) { is_matrix = 1; }
-
-                if (is_matrix) {
-                    if (is_begin) {
-                        if (ld) { sb_puts(&o, "\\left"); sb_puts(&o, ld); }
-                        sb_puts(&o, "\\begin{matrix}");
-                    } else {
-                        sb_puts(&o, "\\end{matrix}");
-                        if (rd) { sb_puts(&o, "\\right"); sb_puts(&o, rd); }
+            /* array / tabular 要先吃掉列格式（可能带 [t] 对齐） */
+            char spec[80] = "c";
+            if (is_begin && (!strcmp(env, "array") || !strcmp(env, "tabular"))) {
+                size_t q = p, sst, sln;
+                read_opt(src, &q, &sst, &sln);
+                size_t w = 0;
+                if (read_group(src, &q, &sst, &sln)) {
+                    for (size_t t = 0; t < sln && w + 1 < sizeof spec; t++) {
+                        char ch = src[sst + t];
+                        if (ch == 'l' || ch == 'c' || ch == 'r') spec[w++] = ch;
                     }
-                    i = p;
-                    continue;
+                    p = q;
                 }
-
-                if (!strcmp(env, "array") || !strcmp(env, "tabular")) {
-                    if (is_begin) {
-                        size_t q = p, sst, sln;
-                        read_opt(src, &q, &sst, &sln);        /* 对齐位置 [t] */
-                        char spec[80];
-                        size_t w = 0;
-                        if (read_group(src, &q, &sst, &sln)) {
-                            for (size_t t = 0; t < sln && w + 1 < sizeof spec; t++) {
-                                char ch = src[sst + t];
-                                if (ch == 'l' || ch == 'c' || ch == 'r') spec[w++] = ch;
-                            }
-                            p = q;
-                        }
-                        if (!w) { spec[w++] = 'c'; }
-                        spec[w] = 0;
-                        sb_puts(&o, "\\begin{array}{");
-                        sb_puts(&o, spec);
-                        sb_putc(&o, '}');
-                    } else {
-                        sb_puts(&o, "\\end{array}");
-                    }
-                    i = p;
-                    continue;
-                }
-
-                if (!strcmp(env, "aligned") || !strcmp(env, "split") ||
-                    !strcmp(env, "eqnarray") || !strcmp(env, "eqnarray*")) {
-                    if (is_begin) {
-                        /* aligned 的列数必须按正文里的 & 数量算，
-                           写死 {rl} 遇到 4 段（&= ... &\Longleftrightarrow& ...）就会越列报错 */
-                        char endtag[64];
-                        snprintf(endtag, sizeof endtag, "\\end{%s}", env);
-                        const char *e = strstr(src + p, endtag);
-                        size_t body_end = e ? (size_t)(e - src) : n;
-                        int cols = gmf_count_columns(src, p, body_end);
-                        if (cols < 1) cols = 2;
-                        if (cols > 8) cols = 8;
-                        sb_puts(&o, "\\begin{array}{");
-                        for (int k = 0; k < cols; k++) sb_putc(&o, 'l');
-                        sb_putc(&o, '}');
-                    } else {
-                        sb_puts(&o, "\\end{array}");
-                    }
-                    i = p;
-                    continue;
-                }
-                if (!strcmp(env, "alignedat")) {
-                    size_t q = p, sst, sln;
-                    read_group(src, &q, &sst, &sln);
-                    sb_puts(&o, is_begin ? "\\begin{array}{rl}" : "\\end{array}");
-                    i = q;
-                    continue;
-                }
-                if (!strcmp(env, "gathered")) {
-                    sb_puts(&o, is_begin ? "\\begin{matrix}" : "\\end{matrix}");
-                    i = p;
-                    continue;
-                }
-                if (!strcmp(env, "cases")) {
-                    sb_puts(&o, is_begin ? "\\left\\{\\begin{array}{ll}" : "\\end{array}\\right.");
-                    i = p;
-                    continue;
-                }
-                if (stage >= 3) {
-                    sb_puts(&o, is_begin ? "\\begin{matrix}" : "\\end{matrix}");
-                    i = p;
-                    continue;
-                }
+                if (!w) { spec[w++] = 'c'; }
+                spec[w] = 0;
+            }
+            if (!strcmp(env, "alignedat")) {       /* 后面还跟一个列数组 */
+                size_t q = p, sst, sln;
+                read_group(src, &q, &sst, &sln);
+                p = q;
             }
 
-            sb_puts(&o, is_begin ? "\\begin{" : "\\end{");
-            sb_putn(&o, src + st, ln);
-            sb_putc(&o, '}');
+            int cols = 0;
+            if (is_begin && (!strcmp(env, "aligned") || !strcmp(env, "split") ||
+                             !strcmp(env, "eqnarray") || !strcmp(env, "eqnarray*"))) {
+                char endtag[64];
+                snprintf(endtag, sizeof endtag, "\\end{%s}", env);
+                const char *e = strstr(src + p, endtag);
+                size_t body_end = e ? (size_t)(e - src) : n;
+                cols = gmf_count_columns(src, p, body_end);
+            }
+
+            if (is_begin) {
+                gmf_env_open(env, spec, cols, &o);
+            } else {
+                gmf_env_close(env, &o);
+            }
             i = p;
             continue;
         }
@@ -643,7 +748,7 @@ static char *rewrite(const char *src, int stage) {
             }
             i = p;
 
-            if (stage >= 3) {
+            if (stage >= 3 || !gmf_feature("overset")) {
                 sb_puts(&o, arrow);
                 sb_puts(&o, "^{");
                 sb_putn(&o, src + ast, aln);
@@ -671,7 +776,7 @@ static char *rewrite(const char *src, int stage) {
             continue;
         }
 
-        if (stage >= 2 && !strcmp(name, "substack")) {
+        if ((stage >= 2 || !gmf_feature("substack")) && !strcmp(name, "substack")) {
             size_t p = i, st, ln;
             if (read_group(src, &p, &st, &ln)) {
                 sb_puts(&o, "\\begin{matrix}");
@@ -685,7 +790,7 @@ static char *rewrite(const char *src, int stage) {
         if (stage >= 2 && (!strcmp(name, "overset") || !strcmp(name, "stackrel"))) {
             size_t p = i, ast, aln, bst, bln;
             if (read_group(src, &p, &ast, &aln) && read_group(src, &p, &bst, &bln)) {
-                if (stage >= 3) {
+                if (stage >= 3 || !gmf_feature("overset")) {
                     sb_putc(&o, '{');
                     sb_putn(&o, src + bst, bln);
                     sb_puts(&o, "}^{");
@@ -706,7 +811,7 @@ static char *rewrite(const char *src, int stage) {
         if (stage >= 2 && !strcmp(name, "underset")) {
             size_t p = i, ast, aln, bst, bln;
             if (read_group(src, &p, &ast, &aln) && read_group(src, &p, &bst, &bln)) {
-                if (stage >= 3) {
+                if (stage >= 3 || !gmf_feature("underset")) {
                     sb_putc(&o, '{');
                     sb_putn(&o, src + bst, bln);
                     sb_puts(&o, "}_{");
@@ -775,8 +880,13 @@ static char *rewrite(const char *src, int stage) {
             }
         }
 
-        if (stage >= 2 && (!strcmp(name, "dfrac") || !strcmp(name, "tfrac"))) {
-            sb_puts(&o, "\\frac");
+        if (!strcmp(name, "dfrac") || !strcmp(name, "tfrac")) {
+            if (gmf_feature(name)) {
+                sb_putc(&o, '\\');
+                sb_puts(&o, name);
+            } else {
+                sb_puts(&o, "\\frac");
+            }
             continue;
         }
 
@@ -835,6 +945,17 @@ static char *rewrite(const char *src, int stage) {
             !strcmp(name, "dotsi") || !strcmp(name, "dotsm") ||
             !strcmp(name, "dots")))      { sb_puts(&o, "\\ldots"); continue; }
 
+        if (stage >= 1 && !strcmp(name, "text") && !gmf_feature("text")) {
+            size_t p = i, st, ln;
+            if (read_group(src, &p, &st, &ln)) {
+                sb_puts(&o, "\\mathrm{");
+                sb_putn(&o, src + st, ln);
+                sb_putc(&o, '}');
+                i = p;
+                continue;
+            }
+        }
+
         if (stage >= 3 && !strcmp(name, "text")) {
             size_t p = i, st, ln;
             if (read_group(src, &p, &st, &ln)) {
@@ -847,7 +968,7 @@ static char *rewrite(const char *src, int stage) {
         }
 
         /* ================= 3 级：探测失败 / 白名单外一律降级 ================= */
-        if (stage >= 3 && gmf_command_unsupported(name)) {
+        if (stage >= 1 && gmf_command_unsupported(name)) {
             const char *alt = gmf_fallback_for(name);
             if (alt) {
                 sb_puts(&o, alt);

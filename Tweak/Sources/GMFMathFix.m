@@ -102,16 +102,56 @@ static void GMFProbeMathSupport(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         gmf_reset_command_support();
-        NSMutableArray *bad = [NSMutableArray array];
+        gmf_reset_features();
+
+        /* 1) 零参数命令：a\cmd b 能解析就算支持 */
+        NSMutableArray *badCmds = [NSMutableArray array];
         for (int i = 0; kGMFProbeCmds[i]; i++) {
             NSString *probe = [NSString stringWithFormat:@"a\\%s b", kGMFProbeCmds[i]];
             BOOL ok = GMFParseOK(probe);
             gmf_set_command_support(kGMFProbeCmds[i], ok ? 1 : 0);
-            if (!ok) [bad addObject:[NSString stringWithUTF8String:kGMFProbeCmds[i]]];
+            if (!ok) [badCmds addObject:[NSString stringWithUTF8String:kGMFProbeCmds[i]]];
         }
+
+        /* 2) 环境与带参命令：直接拿最小样例试 */
+        struct { const char *key; const char *tex; } feats[] = {
+            {"array",         "\\begin{array}{c}1\\end{array}"},
+            {"matrix",        "\\begin{matrix}1\\end{matrix}"},
+            {"cases",         "\\begin{cases}1\\end{cases}"},
+            {"aligned",       "\\begin{aligned}1\\end{aligned}"},
+            {"gathered",      "\\begin{gathered}1\\end{gathered}"},
+            {"null-delim",    "\\left\\{1\\right."},
+            {"dfrac",         "\\dfrac{1}{2}"},
+            {"tfrac",         "\\tfrac{1}{2}"},
+            {"text",          "\\text{a}"},
+            {"operatorname",  "\\operatorname{a}"},
+            {"overset",       "\\overset{1}{2}"},
+            {"underset",      "\\underset{1}{2}"},
+            {"substack",      "\\substack{1\\\\2}"},
+            {"xrightarrow",   "\\xrightarrow{1}"},
+            {"sqrt",          "\\sqrt{2}"},
+            {"binom",         "\\binom{1}{2}"},
+            {"mathbf",        "\\mathbf{a}"},
+            {"mathrm",        "\\mathrm{a}"},
+            {"overline",      "\\overline{a}"},
+            {"widehat",       "\\widehat{a}"},
+            {"vec",           "\\vec{a}"},
+            {"boxed",         "\\boxed{a}"},
+            {NULL, NULL}
+        };
+        NSMutableArray *badFeats = [NSMutableArray array];
+        for (int i = 0; feats[i].key; i++) {
+            NSString *tex = [NSString stringWithUTF8String:feats[i].tex];
+            BOOL ok = GMFParseOK(tex);
+            gmf_set_feature(feats[i].key, ok ? 1 : 0);
+            if (!ok) [badFeats addObject:[NSString stringWithUTF8String:feats[i].key]];
+        }
+
         GMFBump(@"probe.done");
-        GMFLogEvent(@"probe", @"unsupported",
-                    [bad componentsJoinedByString:@" "], nil, (int)bad.count);
+        GMFLogEvent(@"probe", @"unsupportedCmds",
+                    [badCmds componentsJoinedByString:@" "], nil, (int)badCmds.count);
+        GMFLogEvent(@"probe", @"unsupportedFeats",
+                    [badFeats componentsJoinedByString:@" "], nil, (int)badFeats.count);
     });
 }
 

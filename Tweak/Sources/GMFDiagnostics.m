@@ -176,10 +176,12 @@ void GMFBootCheck(void) {
         NSString *pending = GMFBootPendingPath();
         NSString *lock = GMFSafeLockPath();
 
-        /* 上次启动留下了 pending，说明没活过 10 秒 —— 判崩溃，锁 3 次安全模式 */
+        /* 上次启动留下了 pending，说明没活过 10 秒 —— 判崩溃，锁 2 次安全模式。
+           锁的格式是 "<build>:<次数>"，换了新版本自动作废，避免升级后还被旧崩溃锁住。 */
         if ([fm fileExistsAtPath:pending]) {
             [fm removeItemAtPath:pending error:NULL];
-            [@"3" writeToFile:lock atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+            NSString *v = [NSString stringWithFormat:@"%s:2", GMF_BUILD];
+            [v writeToFile:lock atomically:YES encoding:NSUTF8StringEncoding error:NULL];
             GMFBump(@"boot.crashDetected");
         }
 
@@ -187,7 +189,14 @@ void GMFBootCheck(void) {
             NSString *v = [NSString stringWithContentsOfFile:lock
                                                     encoding:NSUTF8StringEncoding
                                                        error:NULL];
-            NSInteger n = v.integerValue;
+            NSArray *parts = [v componentsSeparatedByString:@":"];
+            NSString *lockBuild = parts.count > 0 ? parts[0] : @"";
+            NSInteger n = parts.count > 1 ? [parts[1] integerValue] : 0;
+            if (![lockBuild isEqualToString:@GMF_BUILD]) {
+                [fm removeItemAtPath:lock error:NULL];      /* 版本变了，旧锁作废 */
+                n = 0;
+                GMFBump(@"boot.staleLockCleared");
+            }
             gSafeMode = (n > 0);
             if (!gSafeMode) [fm removeItemAtPath:lock error:NULL];
         }
@@ -205,15 +214,17 @@ void GMFBootCheck(void) {
                     NSString *v = [NSString stringWithContentsOfFile:lp
                                                             encoding:NSUTF8StringEncoding
                                                                error:NULL];
-                    NSInteger n = v.integerValue - 1;
+                    NSArray *parts = [v componentsSeparatedByString:@":"];
+                    NSInteger n = (parts.count > 1 ? [parts[1] integerValue] : 0) - 1;
                     if (n <= 0) {
                         [m removeItemAtPath:lp error:NULL];
                         GMFBump(@"boot.safeModeCleared");
                     } else {
-                        [@(n).stringValue writeToFile:lp
-                                           atomically:YES
-                                             encoding:NSUTF8StringEncoding
-                                                error:NULL];
+                        NSString *nv = [NSString stringWithFormat:@"%s:%ld", GMF_BUILD, (long)n];
+                        [nv writeToFile:lp
+                             atomically:YES
+                               encoding:NSUTF8StringEncoding
+                                  error:NULL];
                     }
                 }
                 GMFBump(@"boot.alive10s");

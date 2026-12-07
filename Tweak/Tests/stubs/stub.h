@@ -128,6 +128,8 @@ extern void NSLog(id fmt, ...);
 - (NSString *)stringByAppendingString:(NSString *)s;
 - (NSString *)stringByAppendingPathComponent:(NSString *)s;
 - (NSString *)lastPathComponent;
+- (NSArray *)componentsSeparatedByString:(NSString *)s;
+- (BOOL)isEqualToString:(NSString *)s;
 - (NSString *)stringByAppendingPathExtension:(NSString *)s;
 - (BOOL)containsString:(NSString *)s;
 - (BOOL)hasPrefix:(NSString *)s;
