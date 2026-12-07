@@ -356,6 +356,35 @@ static void gmf_setAttributedText_TextView(id self, SEL _cmd, NSAttributedString
 #pragma mark - 内置数学字体
 
 static void GMFRegisterBundledFont(void) {
+    /* 1) 优先用编进 dylib 的字体字节（TrollFools 只注入 dylib 也能用） */
+    if (gmf_font_otf && gmf_font_otf_len > 0) {
+        CGDataProviderRef provider =
+            CGDataProviderCreateWithData(NULL, gmf_font_otf, gmf_font_otf_len, NULL);
+        if (provider) {
+            CGFontRef font = CGFontCreateWithDataProvider(provider);
+            CGDataProviderRelease(provider);
+            if (font) {
+                CFErrorRef err = NULL;
+                Boolean ok = CTFontManagerRegisterGraphicsFont(font, &err);
+                if (ok) {
+                    GMFBump(@"font.embedded");
+                    /* 成功时字体对象归 CoreText 持有，不能 release */
+                } else {
+                    GMFBump(@"font.embedFailed");
+                    if (err) CFRelease(err);
+                    CFRelease(font);
+                }
+            } else {
+                GMFBump(@"font.cgFontFail");
+            }
+        } else {
+            GMFBump(@"font.providerFail");
+        }
+    } else {
+        GMFBump(@"font.noBlob");
+    }
+
+    /* 2) 兜底：Frameworks/ 下如果放了 .otf 也注册一次（两条路都走，幂等） */
     NSString *base = [[NSBundle mainBundle] bundlePath];
     NSArray *cands = @[
         [base stringByAppendingPathComponent:@"Frameworks/latinmodern-math.otf"],
@@ -366,12 +395,14 @@ static void GMFRegisterBundledFont(void) {
         CFURLRef url = (__bridge CFURLRef)[NSURL fileURLWithPath:p];
         CFErrorRef err = NULL;
         Boolean ok = CTFontManagerRegisterFontsForURL(url, kCTFontManagerScopeProcess, &err);
-        GMFBump(ok ? @"font.registered" : @"font.registerFailed");
+        GMFBump(ok ? @"font.fileRegistered" : @"font.fileRegisterFailed");
         if (err) CFRelease(err);
         break;
     }
+
     UIFont *probe = [UIFont fontWithName:@"LatinModernMath-Regular" size:12];
     GMFBump(probe ? @"font.available" : @"font.unavailable");
+    if (!probe) GMFLogEvent(@"font", @"unavailable", @"LatinModernMath-Regular", nil, -1);
 }
 
 /* ------------------------------------------------------------------ */
@@ -447,6 +478,7 @@ NSDictionary *GMFHookStatus(void) {
 __attribute__((constructor))
 static void GMFConstructor(void) {
     @autoreleasepool {
+        GMFInstallExceptionHandler();
         GMFRegisterBundledFont();
         GMFInstallHooks();
     }

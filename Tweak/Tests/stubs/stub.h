@@ -70,6 +70,12 @@ void dispatch_async(dispatch_queue_t q, void (^block)(void));
 void dispatch_once(dispatch_once_t *predicate, void (^block)(void));
 
 typedef const void *CFTypeRef;
+typedef struct CGDataProvider *CGDataProviderRef;
+typedef struct CGFont *CGFontRef;
+CGDataProviderRef CGDataProviderCreateWithData(void *info, const void *data, size_t size, void (*release)(void *, const void *, size_t));
+void CGDataProviderRelease(CGDataProviderRef p);
+CGFontRef CGFontCreateWithDataProvider(CGDataProviderRef p);
+void CGFontRelease(CGFontRef f);
 typedef const struct __CFURL *CFURLRef;
 typedef const struct __CFString *CFStringRef;
 typedef struct __CFError *CFErrorRef;
@@ -121,6 +127,7 @@ extern void NSLog(id fmt, ...);
 - (NSString *)uppercaseString;
 - (NSRange)rangeOfString:(NSString *)s;
 - (NSString *)stringByPaddingToLength:(NSUInteger)n withString:(NSString *)p startingAtIndex:(NSUInteger)i;
+- (BOOL)writeToFile:(NSString *)p atomically:(BOOL)a encoding:(NSUInteger)enc error:(NSError **)e;
 - (NSArray *)componentsSeparatedByString:(NSString *)s;
 @end
 
@@ -132,11 +139,14 @@ extern void NSLog(id fmt, ...);
 + (NSNumber *)numberWithLong:(long)v;
 + (NSNumber *)numberWithLongLong:(long long)v;
 + (NSNumber *)numberWithUnsignedInteger:(NSUInteger)v;
++ (NSNumber *)numberWithUnsignedLong:(unsigned long)v;
 + (NSNumber *)numberWithFloat:(float)v;
 + (NSNumber *)numberWithInteger:(NSInteger)v;
 + (NSNumber *)numberWithDouble:(double)v;
 + (NSNumber *)numberWithBool:(BOOL)v;
 @property (readonly) NSInteger integerValue;
+@property (readonly) NSUInteger unsignedIntegerValue;
+@property (readonly) BOOL boolValue;
 @property (readonly) double doubleValue;
 @end
 
@@ -148,12 +158,15 @@ extern void NSLog(id fmt, ...);
 @property (readonly) NSUInteger count;
 + (instancetype)arrayWithObjects:(const id [])objects count:(NSUInteger)cnt;
 - (T)objectAtIndex:(NSUInteger)i;
+- (T)objectAtIndexedSubscript:(NSUInteger)i;
 - (T)firstObject;
 - (NSUInteger)countByEnumeratingWithState:(void *)s objects:(id __unsafe_unretained [])b count:(NSUInteger)l;
+- (NSString *)componentsJoinedByString:(NSString *)sep;
 @end
 
 @interface NSMutableArray<T> : NSArray<T>
 + (instancetype)array;
++ (instancetype)arrayWithCapacity:(NSUInteger)n;
 - (void)addObject:(T)o;
 - (void)removeObjectAtIndex:(NSUInteger)i;
 - (void)sortUsingComparator:(NSComparisonResult (^)(T a, T b))cmp;
@@ -170,6 +183,7 @@ extern void NSLog(id fmt, ...);
 
 @interface NSMutableDictionary<K, V> : NSDictionary<K, V>
 + (instancetype)dictionary;
+- (void)addEntriesFromDictionary:(NSDictionary *)d;
 - (void)setObject:(V)o forKey:(K)k;
 - (void)setObject:(V)o forKeyedSubscript:(K)k;
 @end
@@ -222,6 +236,7 @@ extern void NSLog(id fmt, ...);
 
 @interface NSJSONSerialization : NSObject
 + (NSData *)dataWithJSONObject:(id)o options:(NSUInteger)opt error:(NSError **)e;
++ (BOOL)isValidJSONObject:(id)o;
 @end
 
 @interface NSData : NSObject
@@ -236,6 +251,7 @@ extern void NSLog(id fmt, ...);
 @end
 
 enum { NSJSONWritingPrettyPrinted = 1 };
+enum { NSUTF8StringEncoding = 4 };
 enum { NSDocumentDirectory = 9, NSUserDomainMask = 1 };
 
 extern NSArray *NSSearchPathForDirectoriesInDomains(NSUInteger dir, NSUInteger dom, BOOL expand);
@@ -385,12 +401,19 @@ enum { UIUserInterfaceStyleUnspecified = 0, UIUserInterfaceStyleLight = 1, UIUse
 
 @interface NSException : NSObject
 @property (readonly) NSString *reason;
+@property (readonly) NSString *name;
+@property (readonly) NSArray *callStackSymbols;
 @end
+
+typedef void NSUncaughtExceptionHandler(NSException *e);
+extern void NSSetUncaughtExceptionHandler(NSUncaughtExceptionHandler *h);
+extern NSUncaughtExceptionHandler *NSGetUncaughtExceptionHandler(void);
 
 extern NSString *const NSFontAttributeName;
 extern NSString *const NSForegroundColorAttributeName;
 
 extern Boolean CTFontManagerRegisterFontsForURL(CFURLRef url, NSInteger scope, CFErrorRef *err);
+extern Boolean CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef *err);
 enum { kCTFontManagerScopeNone = 0, kCTFontManagerScopeProcess = 1 };
 
 /* ---------------- objc/runtime ---------------- */

@@ -6,8 +6,7 @@
 #   bash Tweak/build.sh
 #
 # 产物：
-#   build/GeminiMathFix.dylib
-#   build/latinmodern-math.otf
+#   build/GeminiMathFix.dylib   （字体已内嵌，单文件即可注入）
 #
 set -euo pipefail
 
@@ -16,7 +15,7 @@ SRC="$ROOT/Tweak/Sources"
 OUT="$ROOT/build"
 mkdir -p "$OUT"
 
-echo "== 1/4 桌面端单元测试（重写引擎） =="
+echo "== 1/5 桌面端单元测试（重写引擎） =="
 cc -O2 -Wall -Wextra -Wno-unknown-pragmas \
    -o "$OUT/test_repair" \
    "$ROOT/Tweak/Tests/test_repair.c" "$SRC/GMFTexRepair.c"
@@ -27,7 +26,11 @@ cc -O2 -Wall -Wextra -Wno-unknown-pragmas \
 }
 tail -3 "$OUT/test_repair.log"
 
-echo "== 2/4 编译 dylib =="
+echo "== 2/5 生成内嵌字体（dylib 自带，注入时不用再放 otf） =="
+python3 "$ROOT/tools/embed_font.py" \
+        "$ROOT/Tweak/Resources/latinmodern-math.otf" "$OUT/gmf_font_blob.c"
+
+echo "== 3/5 编译 dylib =="
 SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
 clang \
   -arch arm64 \
@@ -42,13 +45,13 @@ clang \
   -o "$OUT/GeminiMathFix.dylib" \
   "$SRC/GMFTexRepair.c" \
   "$SRC/GMFMathFix.m" \
-  "$SRC/GMFDiagnostics.m"
+  "$SRC/GMFDiagnostics.m" \
+  "$OUT/gmf_font_blob.c"
 
-echo "== 3/4 签名（ad-hoc，巨魔安装时会被 ldid 重签） =="
+echo "== 4/5 签名（ad-hoc，巨魔安装时会被 ldid 重签） =="
 codesign --force --sign - --timestamp=none "$OUT/GeminiMathFix.dylib"
 
-echo "== 4/4 拷贝字体 =="
-cp "$ROOT/Tweak/Resources/latinmodern-math.otf" "$OUT/"
-
-ls -lh "$OUT/GeminiMathFix.dylib" "$OUT/latinmodern-math.otf"
+echo "== 5/5 产物 =="
+ls -lh "$OUT/GeminiMathFix.dylib"
+echo "内嵌字体字节数：$(wc -c < "$ROOT/Tweak/Resources/latinmodern-math.otf")"
 echo "OK"

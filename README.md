@@ -59,13 +59,23 @@ iPhone 13 / iOS 16.6.1 + 巨魔（TrollStore）环境下的 Gemini 公式渲染�
 
 每一级的结果都会真的丢给 `MTMathListBuilder` 试解析，**谁先成功用谁**，所以阶梯不会误伤本来能渲染的公式（原串能过就直接返回原串，一次重写都不做）。
 
-### 2.3 字体本地化
+### 2.3 字体内嵌进 dylib
 
-`latinmodern-math.otf`（733KB，PostScript 名 `LatinModernMath-Regular`）打包进 App，`constructor` 里用 `CTFontManagerRegisterFontsForURL` 注册到进程。gstatic 在国内基本拿不到，这一步同时解决"字体下载失败导致公式整体发虚/缺字"。
+`latinmodern-math.otf`（733KB，PostScript 名 `LatinModernMath-Regular`）由 `tools/embed_font.py` 在构建时转成 C 数组编进 dylib，`constructor` 里用 `CTFontManagerRegisterGraphicsFont` 注册到进程。
+
+所以**注入只需要一个 `.dylib` 文件**，不用再往 App 里塞 otf。若 `Frameworks/` 下恰好有 otf 也会顺带注册（兜底路径，幂等）。gstatic 在国内基本拿不到，这一步同时解决"字体下载失败导致公式整体发虚/缺字"。
 
 ### 2.4 诊断
 
-双指三击或三指双击任意界面 → 写 `Documents/gmf-diag-<时间戳>.json` → 弹系统分享面板。
+双指双击 / 双指三击 / 三指双击任意界面 → 写 `Documents/gmf-diag-<时间戳>.json` → 弹系统分享面板。
+
+v1.1.0 起抗崩：
+
+- 先落一份 `gmf-diag-lite-<ts>.json`（环境 + hook + 计数器），再做重活写全量，**任何情况下都有文件**
+- 类枚举改成固定容量 + clamp（原来 `objc_getClassList` 第二遍返回的是类总数，可能大于分配容量，拿它当上界会越界读垃圾指针 → 闪退，这就是 v1.0.0 双击崩的根因）
+- 每段（类转储 / 视图树 / 偏好）单独 `@try`，单段炸不影响整份
+- `NSUserDefaults` 只留 String/Number，`NSData`/`NSDate` 会让 `NSJSONSerialization` 抛异常
+- 装 `NSSetUncaughtExceptionHandler`，未捕获异常写 `Documents/gmf-crash.log`（name + reason + callStackSymbols）
 
 JSON 包含：
 
@@ -112,7 +122,6 @@ cc -O2 -Wall -Wextra -Wno-unknown-pragmas \
 ```bash
 python tools/inject_ipa.py "E:/Downlaod/Gemini_Decrypted.ipa" \
     --dylib build/GeminiMathFix.dylib \
-    --font  Tweak/Resources/latinmodern-math.otf \
     -o GeminiMathFix.tipa
 ```
 
@@ -120,7 +129,7 @@ python tools/inject_ipa.py "E:/Downlaod/Gemini_Decrypted.ipa" \
 
 1. 定位 `Payload/Gemini.app/Gemini`，校验 thin arm64
 2. 在 load commands 末尾空隙写 `LC_LOAD_DYLIB @executable_path/Frameworks/GeminiMathFix.dylib`（72 字节，空隙 1264 字节，**不搬动任何数据**，文件大小不变）
-3. `Frameworks/` 下放 dylib 与字体
+3. `Frameworks/` 下放 dylib（字体已在 dylib 内，`--font` 已不需要）
 4. 重新打包，保留原 zip 条目权限位（主二进制必须还是 `0755`）
 5. 回读校验 `ncmds` / `LC_LOAD_DYLIB` / bundle 内 dylib
 
@@ -169,7 +178,7 @@ Gemini-IOS/
 ├── Tweak/                          # 路线 A：注入插件
 │   ├── build.sh                    # 测试 → 编译 → 签名 → 拷字体
 │   ├── Resources/
-│   │   └── latinmodern-math.otf    # 733KB，LatinModernMath-Regular
+│   │   └── latinmodern-math.otf    # 733KB，构建时内嵌进 dylib
 │   ├── Sources/
 │   │   ├── GMFTexRepair.h/.c       # 四级重写引擎（纯 C，可桌面测试）
 │   │   ├── GMFMathFix.m            # 4 个 hook + 图片抢救 + 字体注册
@@ -180,6 +189,7 @@ Gemini-IOS/
 │       └── stubs/                  # 无 SDK 机器上做 clang -fsyntax-only 的桩
 ├── tools/
 │   ├── inject_ipa.py               # Mach-O LC_LOAD_DYLIB 注入 + 重打包
+│   ├── embed_font.py               # otf → C 数组，编进 dylib
 │   └── patch_ipa.py                # 旧方案：只改 MinimumOSVersion
 ├── Sources/                        # 路线 B：WebView 封装（保留）
 │   ├── App.swift / WebView.swift / Tweaks.swift / KatexFix.swift
@@ -199,6 +209,7 @@ Gemini-IOS/
 
 | 版本 | 变更 |
 |---|---|
+| 2.1.0 | 字体内嵌进 dylib（单文件注入）；修诊断闪退（classlist 越界 + 分段 @try + lite 兜底 + 异常落盘）；手势增加双指双击 |
 | 2.0.0 | 首个注入版：iosMath 四级重写阶梯、4 个 hook、字体本地化、文本层抢救、双指三击诊断导出、Windows 端 Mach-O 注入工具 |
 
 ### 路线 B（WebView 封装）

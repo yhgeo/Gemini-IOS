@@ -9,9 +9,14 @@
 #define GMF_SHARED_H
 
 #import <Foundation/Foundation.h>
+#include <stddef.h>
 
-#define GMF_VERSION "1.0.0"
-#define GMF_BUILD   "1"
+#define GMF_VERSION "1.1.0"
+#define GMF_BUILD   "2"
+
+/// 编译期内嵌的字体（tools/embed_font.py 生成）。weak：没生成也能编过。
+extern const unsigned char gmf_font_otf[] __attribute__((weak));
+extern const size_t gmf_font_otf_len __attribute__((weak));
 
 /// 标记：已经抢救过的 attributed string 不再二次处理
 extern NSString *const GMFMarkerAttribute;
@@ -34,7 +39,10 @@ NSArray *GMFEventSnapshot(void);
 /// 各 hook 是否装上（诊断用）
 NSDictionary *GMFHookStatus(void);
 
-/// 给 key window 挂诊断手势（双指三击 / 三指双击）
+/// 给 key window 挂诊断手势（双指双击 / 双指三击 / 三指双击）
 void GMFInstallDiagnosticGestures(void);
+
+/// 未捕获异常写 Documents/gmf-crash.log
+void GMFInstallExceptionHandler(void);
 
 #endif /* GMF_SHARED_H */
