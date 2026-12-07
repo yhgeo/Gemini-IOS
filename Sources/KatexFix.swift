@@ -23,18 +23,31 @@ enum KatexFix {
 
         // KaTeX 不支持 array 列格式里的竖线（如 {ccc|c}），渲染会抛错
         // 并把原始 TeX 以红字吐出。渲染前统一清洗掉竖线。
+        var SANITIZE_VERSION = '2';
+
+        // 重建 array 列格式：只保留 l / c / r。
+        // 上游常把竖线写成非法命令（如 {ccc\c}），KaTeX 会直接报
+        // Undefined control sequence，所以不能只去竖线，要整段重建。
         function sanitize(tex) {
-            return tex.replace(/\\\\begin\\{array\\}\\{[^{}]*\\}/g, function (m) {
-                return m.replace(/\\|/g, '');
-            });
+            return tex.replace(/\\\\begin\\{(array|tabular)\\}\\{([^{}]*)\\}/g,
+                function (m, env, spec) {
+                    var cols = spec.replace(/[^lcr]/g, '');
+                    if (!cols) cols = 'c';
+                    return '\\\\begin{' + env + '}{' + cols + '}';
+                });
         }
 
         function needsFix(el) {
             var tex = el.getAttribute('data-math') || '';
             if (!tex) return false;
 
+            if (el.dataset.gwSan !== SANITIZE_VERSION) {
+                el.dataset.gwSan = SANITIZE_VERSION;
+                el.dataset.gwTry = '0';
+                delete el.dataset.gwRendered;
+            }
             var tries = parseInt(el.dataset.gwTry || '0', 10);
-            if (tries >= 3) return false;
+            if (tries >= 5) return false;
 
             // 已经渲染失败（红字）的节点，永远优先重试
             if (el.querySelector('.katex-error')) return true;

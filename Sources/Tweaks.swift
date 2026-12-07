@@ -381,6 +381,18 @@ enum Tweaks {
             }
         }
 
+        // 渲染失败节点：定位 KaTeX 报错的原始 TeX 与重试次数
+        try {
+            var errNode = document.querySelector('.katex-error');
+            if (errNode) {
+                var host = errNode.closest('[data-math]');
+                out.errorTex = host ? (host.getAttribute('data-math') || '').slice(0, 400) : null;
+                out.errorText = (errNode.textContent || '').slice(0, 200);
+                out.errorTry = host ? (host.dataset.gwTry || '0') : null;
+                out.errorSan = host ? (host.dataset.gwSan || '-') : null;
+            }
+        } catch (e) {}
+
         // 底部元素栈：定位渐变来源（背景层通常全高，需单独采样）
         try {
             var bvw = document.documentElement.clientWidth || 390;
