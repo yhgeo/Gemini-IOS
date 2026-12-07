@@ -15,7 +15,9 @@ permissions:
 jobs:
   dylib:
     if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
-    runs-on: macos-15
+    # macos-15 是 arm64 runner，容量紧张经常抢不到（"job was not acquired by Runner"）
+    # macos-13 是 Intel，交叉编译 arm64 dylib 完全没问题，排队快得多
+    runs-on: macos-13
     steps:
       - name: Checkout
         uses: actions/checkout@v4
