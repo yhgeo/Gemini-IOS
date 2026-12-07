@@ -4,6 +4,13 @@ on:
   workflow_dispatch:
   push:
     branches: [main, master]
+    # 只有 WebView 封装本体变了才构建，避免每次改 Tweak 都白跑一遍 + 发一个重复 Release
+    paths:
+      - "Sources/**"
+      - "Resources/**"
+      - "project.yml"
+      - "codemagic.yaml"
+      - ".github/workflows/build.yml"
 
 permissions:
   contents: write
