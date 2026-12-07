@@ -18,12 +18,28 @@ enum KatexFix {
         if (!window.katex) return;
 
         var KEYS = ['sqrt', 'widehat', 'overbrace', 'underbrace',
-                    'xrightarrow', 'xleftarrow', 'left(', 'left['];
+                    'xrightarrow', 'xleftarrow', 'left(', 'left[',
+                    'begin{'];
+
+        // KaTeX 不支持 array 列格式里的竖线（如 {ccc|c}），渲染会抛错
+        // 并把原始 TeX 以红字吐出。渲染前统一清洗掉竖线。
+        function sanitize(tex) {
+            return tex.replace(/\\\\begin\\{array\\}\\{[^{}]*\\}/g, function (m) {
+                return m.replace(/\\|/g, '');
+            });
+        }
 
         function needsFix(el) {
-            if (el.dataset.gwRendered === '1') return false;
             var tex = el.getAttribute('data-math') || '';
             if (!tex) return false;
+
+            var tries = parseInt(el.dataset.gwTry || '0', 10);
+            if (tries >= 3) return false;
+
+            // 已经渲染失败（红字）的节点，永远优先重试
+            if (el.querySelector('.katex-error')) return true;
+
+            if (el.dataset.gwRendered === '1') return false;
 
             var hit = false;
             for (var i = 0; i < KEYS.length; i++) {
@@ -37,17 +53,28 @@ enum KatexFix {
         }
 
         function render(el) {
+            var tex = el.getAttribute('data-math');
+            if (!tex) return;
+
+            var inline = el.classList.contains('math-inline');
+            var tries = parseInt(el.dataset.gwTry || '0', 10) + 1;
+            el.dataset.gwTry = String(tries);
+
             try {
-                var tex = el.getAttribute('data-math');
-                var inline = el.classList.contains('math-inline');
-                el.dataset.gwRendered = '1';
-                window.katex.render(tex, el, {
+                window.katex.render(sanitize(tex), el, {
                     displayMode: !inline,
                     throwOnError: false,
                     output: 'html',
                     strict: false
                 });
-            } catch (e) {}
+            } catch (e) {
+                return;
+            }
+
+            // 只有真正渲染成功才打标记；仍报错则留待下一轮重试
+            if (!el.querySelector('.katex-error')) {
+                el.dataset.gwRendered = '1';
+            }
         }
 
         // 清理底部渐变 + 钉住深灰底色

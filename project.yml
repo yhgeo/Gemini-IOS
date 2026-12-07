@@ -20,8 +20,8 @@ targets:
       path: Support/GeminiWeb-Info.plist
       properties:
         CFBundleDisplayName: Gemini Web
-        CFBundleShortVersionString: "1.7.8"
-        CFBundleVersion: "19"
+        CFBundleShortVersionString: "1.7.9"
+        CFBundleVersion: "20"
         UILaunchScreen:
           UIColorName: LaunchBackground
         UIStatusBarStyle: UIStatusBarStyleLightContent
