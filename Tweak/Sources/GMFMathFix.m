@@ -95,6 +95,7 @@ static const char *kGMFProbeCmds[] = {
     "backslash", "prime", "surd", "top", "bot",
     "sin", "cos", "tan", "cot", "sec", "log", "ln", "lg", "exp",
     "lim", "max", "min", "det", "gcd", "sup", "inf",
+    "oiint", "oiiint",
     NULL
 };
 
@@ -137,6 +138,12 @@ static void GMFProbeMathSupport(void) {
             {"widehat",       "\\widehat{a}"},
             {"vec",           "\\vec{a}"},
             {"boxed",         "\\boxed{a}"},
+            /* 多重积分：字体里 U+222C/222D/222F/2230 都有字形，直接出 Unicode 最准 */
+            {"unicode-iint",   "\u222C"},
+            {"unicode-iiint",  "\u222D"},
+            {"unicode-oiint",  "\u222F"},
+            {"unicode-oiiint", "\u2230"},
+            {"negspace",       "a\\!b"},
             {NULL, NULL}
         };
         NSMutableArray *badFeats = [NSMutableArray array];

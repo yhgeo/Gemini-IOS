@@ -226,8 +226,24 @@ static const char *gmf_fallback_for(const char *name) {
     if (!strcmp(name, "longrightarrow")) return "\\rightarrow";
     if (!strcmp(name, "longleftarrow")) return "\\leftarrow";
     if (!strcmp(name, "longleftrightarrow")) return "\\leftrightarrow";
-    if (!strcmp(name, "iiint")) return "\\int\\int\\int";
-    if (!strcmp(name, "iint")) return "\\int\\int";
+    if (!strcmp(name, "iiint")) {
+        if (gmf_feature("unicode-iiint")) return "\xE2\x88\xAD";   /* ∭ U+222D */
+        if (gmf_feature("negspace"))      return "\\int\\!\\!\\int\\!\\!\\int";
+        return "\\int\\int\\int";
+    }
+    if (!strcmp(name, "iint")) {
+        if (gmf_feature("unicode-iint")) return "\xE2\x88\xAC";    /* ∬ U+222C */
+        if (gmf_feature("negspace"))     return "\\int\\!\\!\\int";
+        return "\\int\\int";
+    }
+    if (!strcmp(name, "oiint")) {
+        if (gmf_feature("unicode-oiint")) return "\xE2\x88\xAF";   /* ∯ U+222F */
+        return "\\oint\\oint";
+    }
+    if (!strcmp(name, "oiiint")) {
+        if (gmf_feature("unicode-oiiint")) return "\xE2\x88\xB0";  /* ∰ U+2230 */
+        return "\\oint\\oint\\oint";
+    }
     if (!strcmp(name, "qquad")) return "\\quad";
     if (!strcmp(name, "cdots") || !strcmp(name, "vdots") || !strcmp(name, "ddots")) return "\\ldots";
     if (!strcmp(name, "neq")) return "\\ne";
@@ -569,7 +585,11 @@ static char *rewrite(const char *src, int stage) {
                 continue;
             }
 
-            if (sym == '!') { i = j + 1; continue; } /* 负细空格，iosMath 不认 */
+            if (sym == '!') {                        /* 负细空格 */
+                if (gmf_feature("negspace")) sb_puts(&o, "\\!");
+                i = j + 1;
+                continue;
+            }
             if (sym == '|') { sb_puts(&o, "\\|"); i = j + 1; continue; }
 
             sb_putc(&o, '\\');
