@@ -1,129 +1,214 @@
 # Gemini-IOS
 
-iPhone 13 / iOS 16.6.1 + 巨魔（TrollStore）环境下的 Gemini 客户端：SwiftUI + WKWebView 封装 `gemini.google.com`，GitHub Actions 云端编译为 `.tipa`。
+iPhone 13 / iOS 16.6.1 + 巨魔（TrollStore）环境下的 Gemini 公式渲染修复。
 
-当前版本：**1.8.1**（build 22）｜仓库：`github.com/yhgeo/Gemini-IOS`
+两条路线并存：
+
+| 路线 | 产物 | 状态 |
+|---|---|---|
+| **A. 注入原生 App**（当前主线） | `GeminiMathFix.dylib` → 注入官方 Gemini IPA | v2.0.0 |
+| B. WebView 封装（旧方案） | `GeminiWeb.tipa`（SwiftUI + WKWebView 包 `gemini.google.com`） | v1.8.1，保留可用 |
+
+路线 B 是因为官方 App 停在旧版本、不支持新模型输出的公式。既然有巨魔能直接注入，路线 A 更彻底：不换壳、不丢原生能力，只在渲染链路上打补丁。
 
 ---
 
-## 功能
+## 一、诊断结论（从 91MB 解密包实测）
 
-| 能力 | 说明 |
+拆 `Gemini_Decrypted.ipa` 得到的事实，不是猜的：
+
+| 项 | 值 |
 |---|---|
-| 登录态 | WKWebView 默认数据存储，Google Cookie / localStorage 持久化 |
-| UA 标识 | iPad Safari 身份，避免被引导跳转官方 App（`Tweaks.userAgentMode` 可切 desktop/mobile） |
-| 导航 | 侧滑返回、下拉刷新、外链跳系统 Safari、Google 系页面留在应用内 |
-| 弹窗 | 网页 alert / confirm / prompt 桥接为原生弹窗 |
-| 权限 | 相机、麦克风、相册（语音输入、拍照识别、保存图片） |
-| 公式 | 内置 KaTeX 0.16.10，按 `data-math` 重渲染，补回被裁掉的根号 / 伸延符号 SVG |
-| 排版 | 左右 18px 留白（border-box）、输入框 90 → 60px、长公式横向滑动 |
-| 外观 | 深灰 `#1B1C1D` 背景、深色启动屏、状态栏与页面同色、底部无死区无渐变遮罩 |
-| 缩放 | 禁止双指缩放（viewport meta + 手势拦截） |
-| 诊断 | 双指轻点导出 JSON 到 `Documents/`，系统分享面板，文件 App 可见 |
+| Bundle ID | `com.google.gemini` |
+| 版本 | 1.2026.1870010 |
+| MinimumOSVersion | 16.0（16.6.1 可装可跑） |
+| 架构 | 单架构 arm64，`cryptid=0`（已解密） |
+| 加载命令 | 136 条，`sizeofcmds=15088`，load commands 结束于 `0x3B10`，`__TEXT,__text` 从 `0x4000` 开始 → **头部 1264 字节零填充** |
+| 公式引擎 | **iosMath**（`MTMathUILabel` / `MTMathListBuilder` / `MTMathListDisplay` 全静态链进主二进制） |
+| 封装层 | `ROBIOSMathUILabelWrapper`、`ROBChatCellLatexView`、`ROBParagraphParser`、`ROBMathFontLoader` |
+| 数学字体 | 运行时从 `https://www.gstatic.com/ios-gsa/fonts/LatinModernMathFont/latinmodern-math.otf` 下载 |
+| 相关开关 | `RobinApolloChatView__enable_latex_block_rendering`、`TagoreAssistant__unsupported_latex_markup_replacements` |
 
-## 构建
+**失败链路**：服务端把公式作为 `LatexBlock` 下发 → `ROBChatCellLatexView` 交给 iosMath 解析 → iosMath **不支持** `\xrightarrow`、`\substack`、`\overset`、`\begin{pmatrix}` 的部分组合、`\operatorname`、`\begin{array}{ccc|c}` 的某些列格式 → 解析抛错 → 整块回退成原始 TeX 文本，就是截图里那行被右侧裁掉的 `\vert|A\vert = \begin{vmatrix}\lambda & -1 ...`。
+
+顺带确认：WebView 版遇到的是同一个上游问题（`|` 被写成 `\c`），两条路线根因一致，只是发生在不同层。
+
+---
+
+## 二、方案：iosMath 的 TeX 兼容层
+
+不替换渲染器，只在 **解析咽喉** 上加一层"失败就重写再试"的兜底。
+
+### 2.1 四个挂点
+
+| 挂点 | 作用 |
+|---|---|
+| `+[MTMathListBuilder buildFromString:]` / `:error:` | iosMath 唯一解析入口。原串失败 → 按四级阶梯重写 → 再解析，成功就返回修复后的结果 |
+| `-[MTMathUILabel setLatex:]` | Google 的 `ROBIOSMathUILabelWrapper` 走这里；提前修好，Google 自己的错误回调不会被触发（避免它把源码塞回文本） |
+| `+[UIFont fontWithName:size:]` | 名字含 `LatinModern` 且查不到时，回退到 `LatinModernMath-Regular` / `Latin Modern Math` |
+| `-[UILabel setAttributedText:]` / `-[UITextView setAttributedText:]` | 兜底抢救：如果 Google 在解析前就放弃（把 TeX 当普通文本），把残留的 `$…$` / `$$…$$` / `\[…\]` / `\begin{…}…\end{…}` 抠出来，用 iosMath 渲染成图片替换 |
+
+### 2.2 四级重写阶梯（`Tweak/Sources/GMFTexRepair.c`）
+
+| 级 | 名称 | 处理内容 |
+|---|---|---|
+| 0 | normalize | 去 `$$` / `$` / `\[` / `\(` 定界符；`\c` → `|`（上游竖线损坏残留）；`\vert`/`\lvert`/`\rvert` → `|`；删 `\displaystyle` `\limits` `\label` `\tag` `\!` `\hline`；`\left\vert` → `\left|` |
+| 1 | environment | `pmatrix`/`bmatrix`/`Bmatrix`/`vmatrix`/`Vmatrix` → `\left…\begin{matrix}…\end{matrix}\right…`；`array` 列格式只留 `l/c/r`（`{ccc\|c}` → `{cccc}`，列数不丢）；`aligned`/`split`/`eqnarray` → `array{rl}`；`cases` → `\left\{\begin{array}{ll}`；`gathered` → `matrix` |
+| 2 | command | `\xrightarrow[下]{上}` → `\overset{上}{\underset{下}{\longrightarrow}}`；`\substack{a\\b}` → `\begin{matrix}a\\b\end{matrix}`；`\overset`/`\underset`/`\stackrel` 保留待判；`\underbrace{X}_{Y}` → `X_{Y}`；`\operatorname`→`\mathrm`；`\boldsymbol`→`\mathbf`；`\dfrac`/`\tfrac`→`\frac`；`\boxed`/`\textcolor` 降级 |
+| 3 | whitelist | 白名单外命令一律去掉反斜杠降级成普通字母；`\overset`→`^{}`、`\underset`→`_{}`；未知环境 → `matrix`。**保证再差也不是源码** |
+
+每一级的结果都会真的丢给 `MTMathListBuilder` 试解析，**谁先成功用谁**，所以阶梯不会误伤本来能渲染的公式（原串能过就直接返回原串，一次重写都不做）。
+
+### 2.3 字体本地化
+
+`latinmodern-math.otf`（733KB，PostScript 名 `LatinModernMath-Regular`）打包进 App，`constructor` 里用 `CTFontManagerRegisterFontsForURL` 注册到进程。gstatic 在国内基本拿不到，这一步同时解决"字体下载失败导致公式整体发虚/缺字"。
+
+### 2.4 诊断
+
+双指三击或三指双击任意界面 → 写 `Documents/gmf-diag-<时间戳>.json` → 弹系统分享面板。
+
+JSON 包含：
+
+- `hooks`：6 个挂点是否装上 + 5 个目标类是否存在
+- `counters`：`builder.fail` / `builder.repaired` / `label.repaired` / `salvage.replaced` / `font.available` / `image.zero` …
+- `events`：最近 300 条，每条 `原始 TeX → 修复后 TeX → 生效阶梯`，直接看出是哪一级救回来的
+- `classes`：`MTMathListBuilder`、`MTMathUILabel`、`ROBChatCellLatexView`、`ROBParagraphParser`、`ROBMathFontLoader` 等的**全部方法名 + 类型编码**（下一轮要更深的 hook 时不用再猜）
+- `mathClassDump`：所有名字含 `Latex`/`Math`/`Markdown`/`Paragraph` 的类（最多 80 个）
+- `viewTree`：key window 前 200 个节点的类名与尺寸
+- `fontProbe`：三个候选字体名是否可用
+
+---
+
+## 三、构建
 
 ### GitHub Actions（默认）
-推送 `main` 自动构建，产物发布到 **Releases**（不走 artifact，不占存储配额）。提交信息含 `[skip ci]` 时跳过。
 
-### CodeMagic（备用）
-仓库含 `codemagic.yaml`：codemagic.io 登录 → 添加仓库 → 直接构建，产物在 Artifacts。免费额度按实际分钟计，无 macOS 10 倍系数。
+`.github/workflows/build-tweak.yml`：推 `main` 且改到 `Tweak/**` 时自动构建，产物发布到 **Releases**（`GeminiMathFix.dylib` + `latinmodern-math.otf` + `GeminiMathFix.zip`）。
+
+构建脚本 `Tweak/build.sh` 会先在本机跑一遍重写引擎单元测试（`Tweak/Tests/test_repair.c`，9 个用例 × 4 级 + 括号平衡检查），挂了就中止，不会产出坏包。
 
 ### 本地（需 Mac）
+
 ```bash
-brew install xcodegen
-xcodegen generate
-xcodebuild -project GeminiWeb.xcodeproj -scheme GeminiWeb -configuration Release \
-  -destination 'generic/platform=iOS' -derivedDataPath build \
-  CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
-  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES build
-mkdir -p Payload && cp -R build/Build/Products/Release-iphoneos/GeminiWeb.app Payload/
-zip -qry GeminiWeb.tipa Payload
+bash Tweak/build.sh
+# build/GeminiMathFix.dylib
+# build/latinmodern-math.otf
 ```
 
-## 安装
+单独跑重写引擎测试（任何有 gcc/clang 的机器都能跑）：
 
-1. `GeminiWeb.tipa` 传到手机（隔空投送 / 网盘 / 文件 App）
-2. 分享给巨魔商店安装（覆盖旧版，登录态保留）
-3. 巨魔商店设置确认 `ldid` 已安装
-
-## 自定义
-
-全部页面调整集中在 `Sources/Tweaks.swift`：`userAgentMode`、`css`、`viewportLockScript`、`diagnosticScript`。
-公式重渲染逻辑在 `Sources/KatexFix.swift`。
-
-### 设计约束（踩过的坑，勿重犯）
-
-1. **禁止移动 / 重排网页节点** —— 搬动公式节点会破坏 Angular 渲染树，整页白屏（v1.3.0 事故）
-2. **禁止批量清祖先链 `min-height`** —— 主列塌陷，键盘弹出后黑屏（v1.2.0 事故）
-3. **公式元素不设 `overflow`** —— `overflow-x: auto` 会强制 `overflow-y: auto`，根号被裁
-4. **`.markdown` 加 padding 必须配 `box-sizing: border-box`** —— 否则内容盒溢出，右侧贴边
-5. **`UILaunchScreen` 默认白底** —— 启动屏颜色靠 colorset，SwiftUI 改色无效
-6. **`WKWebView` 首帧白底** —— 需 `isOpaque = false`
-7. **`scrollView.contentInsetAdjustmentBehavior` 默认 `.automatic`** —— 会按安全区缩页面视口，底部形成死区
-8. **Swift 多行字符串里的反斜杠** —— JS 正则需 `\\\\`，注释里也不能写裸 `\c`
-9. **不要全量扫描 DOM** —— 选择器猜不中，且流式输出时吃 CPU
-
-## 已知问题
-
-### 公式渲染（未完全解决）
-
-**现象**：含 `\begin{array}{ccc|c}` 一类增广矩阵的公式，偶发以红色原始 TeX 呈现。
-
-**已确认的链路**：
-
-1. Gemini 输出的 TeX 里，`|` 被上游转义成非法命令，形态不稳定：`|` → `\c` → `\|`
-2. KaTeX 报 `Undefined control sequence`，`throwOnError: false` 时把原始 TeX 以 `.katex-error`（红字）输出
-3. 现有处理：`sanitize()` 重建 array 列格式（只留 `l/c/r`）+ 主流程重渲染 `[data-math]` + `fixErrorNodes()` 兜底裸 `.katex-error`
-
-**最后一次诊断（v1.8.1）**：
-
-```
-errorHost = has-data-math
-errorParent = DIV.math-block
-errorTry = 0
-errorSan = -
+```bash
+cc -O2 -Wall -Wextra -Wno-unknown-pragmas \
+   -o build/test_repair Tweak/Tests/test_repair.c Tweak/Sources/GMFTexRepair.c
+./build/test_repair
 ```
 
-`errorTry = 0` 说明主流程 `render()` 从未被调用，根因是 `run()` 里的性能护栏：
+---
 
-```js
-var nodes = document.querySelectorAll('[data-math]');
-if (nodes.length === lastMathCount) return;   // ← 数量不变就整段跳过
+## 四、注入
+
+### 方式一：一条命令生成可安装 .tipa（推荐）
+
+```bash
+python tools/inject_ipa.py "E:/Downlaod/Gemini_Decrypted.ipa" \
+    --dylib build/GeminiMathFix.dylib \
+    --font  Tweak/Resources/latinmodern-math.otf \
+    -o GeminiMathFix.tipa
 ```
 
-Angular 把已有公式重渲染成错误态时，节点总数不变，扫描被跳过。
+做的事：
 
-**下一步修法**：把护栏从"节点总数"改为"失败节点签名"——记录 `.katex-error` 的数量与文本哈希，签名变化才跳过；或在 `MutationObserver` 回调里直接判断 `mutations` 是否包含 `.katex-error`。
+1. 定位 `Payload/Gemini.app/Gemini`，校验 thin arm64
+2. 在 load commands 末尾空隙写 `LC_LOAD_DYLIB @executable_path/Frameworks/GeminiMathFix.dylib`（72 字节，空隙 1264 字节，**不搬动任何数据**，文件大小不变）
+3. `Frameworks/` 下放 dylib 与字体
+4. 重新打包，保留原 zip 条目权限位（主二进制必须还是 `0755`）
+5. 回读校验 `ncmds` / `LC_LOAD_DYLIB` / bundle 内 dylib
 
-## 目录
+纯 Python，Windows / macOS / Linux 都能跑，不需要 `insert_dylib`。重复注入会识别 `already` 并跳过。
+
+### 方式二：TrollFools / 巨魔内注入
+
+只拿 `GeminiMathFix.dylib` 与 `latinmodern-math.otf`，用 TrollFools 注入到已安装的 Gemini，字体需手动放进 `Gemini.app/Frameworks/`。
+
+### 安装
+
+`GeminiMathFix.tipa` 传到手机 → 分享给巨魔商店安装（覆盖旧版，登录态保留）。
+
+> 注入后原代码签名必然失效（改了 Mach-O 头）。巨魔安装时会用自带 `ldid` 重签，不需要本地签名工具。
+
+---
+
+## 五、验证与排查
+
+1. 打开任意含 `\begin{pmatrix}` / `\xrightarrow` 的对话
+2. 公式应渲染成排版结果，不再是灰色原始 TeX
+3. 双指三击导出诊断，看 `counters`：
+   - `builder.fail > 0` 且 `builder.repaired > 0` → 重写生效
+   - `builder.fail` 一直涨、`builder.repaired` 为 0 → 四级都没救回来，把 `events` 里最新几条的 `tex` 发我，加规则
+   - `font.available = 0` → 字体没注册上，检查 `Frameworks/latinmodern-math.otf` 是否在包里
+   - `salvage.replaced = 0` 但界面仍是源码 → Google 走的是既不是 label 也不是 textview 的路径，看 `viewTree` 定位真实类
+
+---
+
+## 六、设计约束（踩过的坑，勿重犯）
+
+1. **不做 DOM / 视图节点重排** —— WebView 版搬公式节点导致 Angular 渲染树崩、整页白屏
+2. **不在 `setAttributedText:` 里改结构** —— 只替换文本区间为 attachment，不动 paragraphStyle 与容器
+3. **重写必须"原串先试"** —— 原串能解析就原样返回，绝不因为清洗破坏本来正常的公式
+4. **阶梯必须真解析验证** —— 字符串层重写不是完整 TeX 解析，唯一可信的判定器是 `MTMathListBuilder`
+5. **`\c` 是竖线损坏的残留**，不是 cedilla（cedilla 一定跟 `{`）
+6. **`array` 列格式只能删 `|`/`:`，不能只留三个 `lcr`** —— `{ccc|c}` 是 4 列，删成 3 列会错位（WebView 版踩过）
+7. **不要全量扫描** —— 文本抢救有长度上限（8000）与反斜杠预判，流式输出时不吃 CPU
+
+---
+
+## 七、目录
 
 ```
 Gemini-IOS/
-├── project.yml                  # XcodeGen 工程定义（iOS 14.0+，免签名）
-├── Sources/
-│   ├── App.swift                # 入口、加载态、背景跟随
-│   ├── WebView.swift            # WKWebView 封装、导航、底色同步、诊断导出
-│   ├── Tweaks.swift             # CSS / viewport 锁定 / 诊断脚本
-│   └── KatexFix.swift           # 公式重渲染（含 sanitize 与错误节点兜底）
-├── Resources/
-│   ├── Assets.xcassets          # App 图标 + LaunchBackground 色
-│   └── katex.min.js             # KaTeX 0.16.10（269KB）
+├── Tweak/                          # 路线 A：注入插件
+│   ├── build.sh                    # 测试 → 编译 → 签名 → 拷字体
+│   ├── Resources/
+│   │   └── latinmodern-math.otf    # 733KB，LatinModernMath-Regular
+│   ├── Sources/
+│   │   ├── GMFTexRepair.h/.c       # 四级重写引擎（纯 C，可桌面测试）
+│   │   ├── GMFMathFix.m            # 4 个 hook + 图片抢救 + 字体注册
+│   │   ├── GMFDiagnostics.m        # 计数器 / 事件 / 类转储 / 视图树 / 导出
+│   │   └── GMFShared.h             # 共享声明
+│   └── Tests/
+│       ├── test_repair.c           # 9 用例 × 4 级 + 括号平衡
+│       └── stubs/                  # 无 SDK 机器上做 clang -fsyntax-only 的桩
 ├── tools/
-│   ├── make_icon.py             # 图标生成（Pillow）
-│   └── patch_ipa.py             # 官方 IPA 的 MinimumOSVersion 补丁
-├── codemagic.yaml               # CodeMagic 备用构建
-└── .github/workflows/build.yml  # Actions 构建 + Release 发布
+│   ├── inject_ipa.py               # Mach-O LC_LOAD_DYLIB 注入 + 重打包
+│   └── patch_ipa.py                # 旧方案：只改 MinimumOSVersion
+├── Sources/                        # 路线 B：WebView 封装（保留）
+│   ├── App.swift / WebView.swift / Tweaks.swift / KatexFix.swift
+├── Resources/katex.min.js          # KaTeX 0.16.10
+├── project.yml                     # XcodeGen（路线 B）
+├── .github/workflows/
+│   ├── build-tweak.yml             # 构建 dylib
+│   └── build.yml                   # 构建 WebView .tipa
+└── dist/GeminiWeb.tipa             # 路线 B 产物
 ```
 
-## 版本记录
+---
+
+## 八、版本记录
+
+### 路线 A（注入插件）
+
+| 版本 | 变更 |
+|---|---|
+| 2.0.0 | 首个注入版：iosMath 四级重写阶梯、4 个 hook、字体本地化、文本层抢救、双指三击诊断导出、Windows 端 Mach-O 注入工具 |
+
+### 路线 B（WebView 封装）
 
 | 版本 | 变更 |
 |---|---|
 | 1.8.1 | 裸 `.katex-error` 节点重渲染；诊断增加 `errorHost/errorParent` |
-| 1.8.0 | array 列格式整段重建（只留 lcr），修 `\c` 非法命令；重试 5 次；`gwSan` 版本重置 |
+| 1.8.0 | array 列格式整段重建（只留 lcr），修 `\c` 非法命令；重试 5 次 |
 | 1.7.9 | 清洗 array 列格式竖线；失败节点重试；成功才打标记 |
-| 1.7.8 | `input-gradient-overlay` 首帧封杀 + 多段清理；公式扫描护栏 |
+| 1.7.8 | `input-gradient-overlay` 首帧封杀；公式扫描护栏 |
 | 1.7.7 | 诊断改文件导出 + 分享面板；开启文件 App 共享 |
 | 1.7.6 | 背景渐变压平（`background-image`），底部取点清理 |
 | 1.7.5 | 关闭自动安全区内缩，消除底部死区 |
@@ -131,13 +216,22 @@ Gemini-IOS/
 | 1.7.3 | `viewport-fit=cover`，页面渐变铺到屏底 |
 | 1.7.2 | 输入框按实测 DOM 压到 60px；状态栏同色；底边铺满 |
 | 1.7.1 | 修 WKWebView 首帧白屏；`.markdown` border-box |
-| 1.7.0 | 内置 KaTeX 重绘公式（修根号）；深色启动屏；纵向间距回滚 |
+| 1.7.0 | 内置 KaTeX 重绘公式（修根号）；深色启动屏 |
 | 1.6.0 | 深灰背景、缓存尝试、左右留白、公式 SVG 三重兜底 |
 | 1.5.0 | 按真实 DOM（`.math-block` / `ms-katex`）重构横滑范围；双指诊断 |
 | 1.4.0 | 横滑职责移交消息容器；键盘 `ignoresSafeArea`；禁止缩放 |
 | 1.3.1 | 修白屏（撤销 DOM 重排）；加载指示器 |
 | 1.3.0 | 撤销祖先 `min-height` 改动；根号裁剪修复尝试 |
-| 1.2.0 | 公式/代码横滑；输入框压缩（引入祖先链改动，埋雷） |
+| 1.2.0 | 公式/代码横滑；输入框压缩 |
 | 1.1.1 | 顶部遮挡 + 黑边修复 |
 | 1.1.0 | 图标、改名 Gemini Web、iPad UA |
 | 1.0.0 | 首个可安装版本 |
+
+---
+
+## 九、已知限制
+
+1. **重写是字符串级，不是完整 TeX 解析器** —— 极端的嵌套宏展开（`\def`/`\newcommand`）不管，但真实模型输出里几乎不出现
+2. **路线 A 只对"走 iosMath"的路径有效** —— 如果 Google 把某类公式换成了服务端图片或别的渲染器，得靠 `viewTree` + `mathClassDump` 再定挂点
+3. **文本层抢救会改变排版** —— 替换成图片后行高按图片算，长公式会换行；这是有意的（总比源码强）
+4. **App 升级要重注入** —— 新版本二进制布局变了，`tools/inject_ipa.py` 会重新找空隙，找不到会明确报错而不是写坏包

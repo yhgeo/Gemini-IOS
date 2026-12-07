@@ -15,3 +15,9 @@ dist/
 
 # Python
 __pycache__/
+
+# 拆包/注入的临时工作区
+_work/
+
+# 本地测试产物
+*.exe

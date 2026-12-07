@@ -1,0 +1,40 @@
+//
+//  GMFShared.h
+//  GeminiMathFix
+//
+//  注入层共享声明：日志、计数器、诊断入口。
+//
+
+#ifndef GMF_SHARED_H
+#define GMF_SHARED_H
+
+#import <Foundation/Foundation.h>
+
+#define GMF_VERSION "1.0.0"
+#define GMF_BUILD   "1"
+
+/// 标记：已经抢救过的 attributed string 不再二次处理
+extern NSString *const GMFMarkerAttribute;
+
+/// 打点（计数）
+void GMFBump(NSString *key);
+
+/// 事件日志（环形缓冲，最多 300 条）
+void GMFLogEvent(NSString *kind, NSString *src, NSString *tex, NSString *fixed, int stage);
+
+/// 诊断：收集 → 写 Documents/gmf-diag-<ts>.json → 弹分享面板
+void GMFPresentDiagnostics(void);
+
+/// 当前计数器快照
+NSDictionary *GMFCounterSnapshot(void);
+
+/// 当前事件快照
+NSArray *GMFEventSnapshot(void);
+
+/// 各 hook 是否装上（诊断用）
+NSDictionary *GMFHookStatus(void);
+
+/// 给 key window 挂诊断手势（双指三击 / 三指双击）
+void GMFInstallDiagnosticGestures(void);
+
+#endif /* GMF_SHARED_H */

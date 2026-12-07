@@ -1,0 +1,420 @@
+//
+//  syntax-check 用的极简 stub（不参与构建，只在本机跑 clang -fsyntax-only）
+//  目的：在没有 iOS SDK 的机器上抓语法 / 选择器 / 返回类型错误。
+//
+//  gcc/clang -fsyntax-only -x objective-c -I Tweak/Tests/stubs \
+//      -include Tweak/Tests/stubs/stub.h Tweak/Sources/*.m
+//
+
+#ifndef GMF_STUB_H
+#define GMF_STUB_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+@class NSString, NSArray, NSMutableArray, NSDictionary, NSMutableDictionary, NSNumber,
+       NSData, NSError, NSTextCheckingResult, NSAttributedString, NSMutableAttributedString,
+       NSValue, NSRegularExpression, NSCache, NSURL, NSBundle, NSFileManager, NSDate,
+       NSException, NSNull, NSUserDefaults, UIImage, UIView, UIWindow, UIViewController,
+       UILabel, UITextView, UIColor, UIFont, UIScreen, CALayer, UIDevice, UIApplication,
+       UIGestureRecognizer, UIGraphicsImageRendererFormat, UIGraphicsImageRenderer,
+       UIGraphicsImageRendererContext, NSTextAttachment, UITraitCollection,
+       UIActivityViewController, UINavigationController, UITabBarController,
+       UIPopoverPresentationController;
+
+typedef signed char BOOL;
+#define YES ((BOOL)1)
+#define NO  ((BOOL)0)
+#define nil ((id)0)
+
+typedef double CGFloat;
+typedef long NSInteger;
+typedef unsigned long NSUInteger;
+
+typedef struct { CGFloat x, y; } CGPoint;
+typedef struct { CGFloat width, height; } CGSize;
+typedef struct { CGPoint origin; CGSize size; } CGRect;
+typedef struct { CGFloat a, b, c, d, tx, ty; } CGAffineTransform;
+
+static inline CGRect CGRectMake(CGFloat x, CGFloat y, CGFloat w, CGFloat h) {
+    CGRect r = {{x, y}, {w, h}}; return r;
+}
+static inline CGSize CGSizeMake(CGFloat w, CGFloat h) { CGSize s = {w, h}; return s; }
+static inline CGSize CGSizeApplyAffineTransform(CGSize s, CGAffineTransform t) { return s; }
+extern const CGRect CGRectZero;
+extern const CGSize CGSizeZero;
+
+typedef double NSTimeInterval;
+
+typedef struct { NSUInteger location, length; } NSRange;
+static inline NSRange NSMakeRange(NSUInteger l, NSUInteger n) { NSRange r = {l, n}; return r; }
+static inline NSUInteger NSMaxRange(NSRange r) { return r.location + r.length; }
+#define NSNotFound ((NSInteger)0x7fffffffffffffffL)
+#define CGFLOAT_MAX 1.7976931348623157e+308
+
+typedef NSInteger NSComparisonResult;
+enum { NSOrderedAscending = -1, NSOrderedSame = 0, NSOrderedDescending = 1 };
+typedef NSUInteger NSMatchingFlags;
+typedef NSUInteger NSStringCompareOptions;
+
+typedef struct { unsigned long state; } dispatch_once_t;
+typedef struct dispatch_queue_s *dispatch_queue_t;
+typedef uint64_t dispatch_time_t;
+#define DISPATCH_TIME_NOW 0ull
+#define NSEC_PER_SEC 1000000000ull
+
+dispatch_queue_t dispatch_get_main_queue(void);
+dispatch_time_t dispatch_time(dispatch_time_t when, int64_t delta);
+void dispatch_after(dispatch_time_t when, dispatch_queue_t q, void (^block)(void));
+void dispatch_async(dispatch_queue_t q, void (^block)(void));
+void dispatch_once(dispatch_once_t *predicate, void (^block)(void));
+
+typedef const void *CFTypeRef;
+typedef const struct __CFURL *CFURLRef;
+typedef const struct __CFString *CFStringRef;
+typedef struct __CFError *CFErrorRef;
+typedef unsigned char Boolean;
+void CFRelease(CFTypeRef cf);
+
+extern void NSLog(id fmt, ...);
+
+/* ---------------- Foundation ---------------- */
+
+@protocol NSFastEnumeration
+@end
+
+@protocol NSObject
+- (BOOL)isKindOfClass:(Class)c;
+- (BOOL)respondsToSelector:(SEL)s;
+- (Class)class;
+@end
+
+@interface NSObject <NSObject>
++ (instancetype)alloc;
+- (void)setValue:(id)v forKey:(NSString *)k;
+- (id)valueForKey:(NSString *)k;
++ (Class)class;
+- (Class)class;
+- (instancetype)init;
+- (BOOL)isKindOfClass:(Class)c;
+- (BOOL)respondsToSelector:(SEL)s;
+- (id)copy;
+- (id)mutableCopy;
+- (NSString *)description;
+@end
+
+@interface NSString : NSObject
+@property (readonly) NSUInteger length;
+@property (readonly) const char *UTF8String;
++ (instancetype)stringWithUTF8String:(const char *)s;
++ (instancetype)stringWithFormat:(NSString *)fmt, ...;
+- (NSString *)substringWithRange:(NSRange)r;
+- (NSString *)substringToIndex:(NSUInteger)i;
+- (NSString *)stringByAppendingString:(NSString *)s;
+- (NSString *)stringByAppendingPathComponent:(NSString *)s;
+- (NSString *)stringByAppendingPathExtension:(NSString *)s;
+- (BOOL)containsString:(NSString *)s;
+- (BOOL)hasPrefix:(NSString *)s;
+- (BOOL)hasSuffix:(NSString *)s;
+- (BOOL)isEqualToString:(NSString *)s;
+- (NSString *)lowercaseString;
+- (NSString *)uppercaseString;
+- (NSRange)rangeOfString:(NSString *)s;
+- (NSString *)stringByPaddingToLength:(NSUInteger)n withString:(NSString *)p startingAtIndex:(NSUInteger)i;
+- (NSArray *)componentsSeparatedByString:(NSString *)s;
+@end
+
+@interface NSMutableString : NSString
+@end
+
+@interface NSNumber : NSObject
++ (NSNumber *)numberWithInt:(int)v;
++ (NSNumber *)numberWithLong:(long)v;
++ (NSNumber *)numberWithLongLong:(long long)v;
++ (NSNumber *)numberWithUnsignedInteger:(NSUInteger)v;
++ (NSNumber *)numberWithFloat:(float)v;
++ (NSNumber *)numberWithInteger:(NSInteger)v;
++ (NSNumber *)numberWithDouble:(double)v;
++ (NSNumber *)numberWithBool:(BOOL)v;
+@property (readonly) NSInteger integerValue;
+@property (readonly) double doubleValue;
+@end
+
+@interface NSNull : NSObject
++ (NSNull *)null;
+@end
+
+@interface NSArray<T> : NSObject <NSFastEnumeration>
+@property (readonly) NSUInteger count;
++ (instancetype)arrayWithObjects:(const id [])objects count:(NSUInteger)cnt;
+- (T)objectAtIndex:(NSUInteger)i;
+- (T)firstObject;
+- (NSUInteger)countByEnumeratingWithState:(void *)s objects:(id __unsafe_unretained [])b count:(NSUInteger)l;
+@end
+
+@interface NSMutableArray<T> : NSArray<T>
++ (instancetype)array;
+- (void)addObject:(T)o;
+- (void)removeObjectAtIndex:(NSUInteger)i;
+- (void)sortUsingComparator:(NSComparisonResult (^)(T a, T b))cmp;
+@end
+
+@interface NSDictionary<K, V> : NSObject <NSFastEnumeration>
+@property (readonly) NSUInteger count;
++ (instancetype)dictionaryWithObjects:(const id [])o forKeys:(const id [])k count:(NSUInteger)c;
+- (V)objectForKey:(K)k;
+- (V)objectForKeyedSubscript:(K)k;
+- (NSArray *)allKeys;
+- (NSUInteger)countByEnumeratingWithState:(void *)s objects:(id __unsafe_unretained [])b count:(NSUInteger)l;
+@end
+
+@interface NSMutableDictionary<K, V> : NSDictionary<K, V>
++ (instancetype)dictionary;
+- (void)setObject:(V)o forKey:(K)k;
+- (void)setObject:(V)o forKeyedSubscript:(K)k;
+@end
+
+@interface NSDate : NSObject
++ (instancetype)date;
+- (NSTimeInterval)timeIntervalSince1970;
+@end
+
+@interface NSError : NSObject
+@property (readonly) NSString *localizedDescription;
+@end
+
+@interface NSValue : NSObject
++ (NSValue *)valueWithRange:(NSRange)r;
+@property (readonly) NSRange rangeValue;
+@end
+
+@interface NSURL : NSObject
++ (instancetype)fileURLWithPath:(NSString *)p;
+@end
+
+@interface NSBundle : NSObject
++ (NSBundle *)mainBundle;
+@property (readonly) NSString *bundlePath;
+@property (readonly) NSString *bundleIdentifier;
+- (id)objectForInfoDictionaryKey:(NSString *)k;
+@end
+
+@interface NSFileManager : NSObject
++ (NSFileManager *)defaultManager;
+- (BOOL)fileExistsAtPath:(NSString *)p;
+@end
+
+@interface NSCache<KeyType, ObjectType> : NSObject
+@property NSUInteger countLimit;
+- (ObjectType)objectForKey:(KeyType)k;
+- (void)setObject:(ObjectType)o forKey:(KeyType)k;
+@end
+
+@interface NSRegularExpression : NSObject
++ (instancetype)regularExpressionWithPattern:(NSString *)p options:(NSUInteger)o error:(NSError **)e;
+- (void)enumerateMatchesInString:(NSString *)s options:(NSUInteger)o range:(NSRange)r
+                      usingBlock:(void (^)(NSTextCheckingResult *m, NSMatchingFlags f, BOOL *stop))b;
+@end
+
+@interface NSTextCheckingResult : NSObject
+@property (readonly) NSRange range;
+@end
+
+@interface NSJSONSerialization : NSObject
++ (NSData *)dataWithJSONObject:(id)o options:(NSUInteger)opt error:(NSError **)e;
+@end
+
+@interface NSData : NSObject
+@property (readonly) NSUInteger length;
+- (BOOL)writeToFile:(NSString *)p atomically:(BOOL)a;
+@end
+
+@interface NSUserDefaults : NSObject
++ (NSUserDefaults *)standardUserDefaults;
+- (NSDictionary *)dictionaryRepresentation;
+- (id)objectForKey:(NSString *)k;
+@end
+
+enum { NSJSONWritingPrettyPrinted = 1 };
+enum { NSDocumentDirectory = 9, NSUserDomainMask = 1 };
+
+extern NSArray *NSSearchPathForDirectoriesInDomains(NSUInteger dir, NSUInteger dom, BOOL expand);
+extern NSString *NSTemporaryDirectory(void);
+
+/* ---------------- UIKit / CoreText ---------------- */
+
+@interface CALayer : NSObject
+- (void)renderInContext:(void *)ctx;
+@end
+
+@interface UIColor : NSObject
+@end
+
+@interface UIFont : NSObject
++ (UIFont *)fontWithName:(NSString *)n size:(CGFloat)s;
+@property (readonly) CGFloat pointSize;
+@property (readonly) CGFloat descender;
+@end
+
+@interface UIScreen : NSObject
++ (UIScreen *)mainScreen;
+@property (readonly) CGRect bounds;
+@property (readonly) CGFloat scale;
+@end
+
+@interface UITraitCollection : NSObject
++ (UITraitCollection *)currentTraitCollection;
+@property (readonly) NSInteger userInterfaceStyle;
+@end
+enum { UIUserInterfaceStyleUnspecified = 0, UIUserInterfaceStyleLight = 1, UIUserInterfaceStyleDark = 2 };
+
+@interface UIView : NSObject
+- (instancetype)initWithFrame:(CGRect)f;
+@property CGRect frame;
+@property CGRect bounds;
+@property (readonly) CALayer *layer;
+@property (readonly) NSArray *subviews;
+@property BOOL hidden;
+@property BOOL opaque;
+- (void)setNeedsLayout;
+- (void)layoutIfNeeded;
+- (CGSize)sizeThatFits:(CGSize)s;
+- (CGSize)intrinsicContentSize;
+- (void)addGestureRecognizer:(id)g;
+- (void)drawInRect:(CGRect)r;
+@end
+
+@interface UILabel : UIView
+@property (copy) NSString *text;
+@property (copy) NSAttributedString *attributedText;
+@property (strong) UIFont *font;
+@end
+
+@interface UITextView : UIView
+@property (copy) NSAttributedString *attributedText;
+@end
+
+@interface UIWindow : UIView
+@property (readonly) BOOL isKeyWindow;
+@property (strong) UIViewController *rootViewController;
+@end
+
+@interface UIViewController : NSObject
+@property (readonly) UIView *view;
+@property (readonly) UIViewController *presentedViewController;
+- (void)presentViewController:(UIViewController *)vc animated:(BOOL)a completion:(void (^)(void))c;
+@end
+
+@interface UINavigationController : UIViewController
+@property (readonly) UIViewController *topViewController;
+@end
+
+@interface UITabBarController : UIViewController
+@property (readonly) UIViewController *selectedViewController;
+@end
+
+@interface UIActivityViewController : UIViewController
+- (instancetype)initWithActivityItems:(NSArray *)items applicationActivities:(NSArray *)acts;
+@property (readonly) UIPopoverPresentationController *popoverPresentationController;
+@end
+
+@interface UIPopoverPresentationController : NSObject
+@property (strong) UIView *sourceView;
+@property CGRect sourceRect;
+@end
+
+@interface UIDevice : NSObject
++ (UIDevice *)currentDevice;
+@property (readonly) NSString *systemVersion;
+@property (readonly) NSString *model;
+@property (readonly) NSString *name;
+@end
+
+@interface UIApplication : NSObject
++ (UIApplication *)sharedApplication;
+@property (readonly) NSArray *windows;
+@end
+
+@interface UIGestureRecognizer : NSObject
+- (instancetype)initWithTarget:(id)t action:(SEL)a;
+@property BOOL cancelsTouchesInView;
+@end
+
+@interface UITapGestureRecognizer : UIGestureRecognizer
+@property NSUInteger numberOfTapsRequired;
+@property NSUInteger numberOfTouchesRequired;
+@end
+
+@interface UIGraphicsImageRendererFormat : NSObject
++ (instancetype)defaultFormat;
+@property BOOL opaque;
+@property CGFloat scale;
+@end
+
+@interface UIGraphicsImageRendererContext : NSObject
+@property (readonly) void *CGContext;
+@end
+
+@interface UIGraphicsImageRenderer : NSObject
+- (instancetype)initWithSize:(CGSize)s format:(UIGraphicsImageRendererFormat *)f;
+- (UIImage *)imageWithActions:(void (^)(UIGraphicsImageRendererContext *ctx))a;
+@end
+
+@interface UIImage : NSObject
+@property (readonly) CGSize size;
+- (void)drawInRect:(CGRect)r;
+@end
+
+@interface NSTextAttachment : NSObject
+@property (strong) UIImage *image;
+@property CGRect bounds;
+@end
+
+@interface NSAttributedString : NSObject
+- (instancetype)initWithString:(NSString *)s;
++ (instancetype)attributedStringWithAttachment:(NSTextAttachment *)a;
+@property (readonly) NSString *string;
+@property (readonly) NSUInteger length;
+- (id)attribute:(NSString *)name atIndex:(NSUInteger)i effectiveRange:(NSRange *)r;
+@end
+
+@interface NSMutableAttributedString : NSAttributedString
+- (void)replaceCharactersInRange:(NSRange)r withAttributedString:(NSAttributedString *)s;
+- (void)addAttribute:(NSString *)name value:(id)v range:(NSRange)r;
+@end
+
+@interface NSException : NSObject
+@property (readonly) NSString *reason;
+@end
+
+extern NSString *const NSFontAttributeName;
+extern NSString *const NSForegroundColorAttributeName;
+
+extern Boolean CTFontManagerRegisterFontsForURL(CFURLRef url, NSInteger scope, CFErrorRef *err);
+enum { kCTFontManagerScopeNone = 0, kCTFontManagerScopeProcess = 1 };
+
+/* ---------------- objc/runtime ---------------- */
+
+typedef struct objc_method *Method;
+typedef struct objc_class *Class;
+typedef id (*IMP)(id, SEL, ...);
+
+Class NSClassFromString(NSString *name);
+NSString *NSStringFromClass(Class c);
+NSString *NSStringFromSelector(SEL s);
+NSString *NSStringFromCGRect(CGRect r);
+SEL NSSelectorFromString(NSString *s);
+const char *sel_getName(SEL s);
+Class object_getClass(id o);
+Class class_getSuperclass(Class c);
+Method class_getInstanceMethod(Class c, SEL s);
+Method class_getClassMethod(Class c, SEL s);
+IMP method_getImplementation(Method m);
+IMP method_setImplementation(Method m, IMP imp);
+SEL method_getName(Method m);
+const char *method_getTypeEncoding(Method m);
+Method *class_copyMethodList(Class c, unsigned int *outCount);
+int objc_getClassList(Class *buffer, int count);
+const char *class_getName(Class c);
+
+#endif /* GMF_STUB_H */

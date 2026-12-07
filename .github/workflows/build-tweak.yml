@@ -1,0 +1,55 @@
+name: Build GeminiMathFix dylib
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - "Tweak/**"
+      - "tools/**"
+      - ".github/workflows/build-tweak.yml"
+
+permissions:
+  contents: write
+
+jobs:
+  dylib:
+    if: ${{ !contains(github.event.head_commit.message, '[skip ci]') }}
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Build (含桌面端重写引擎测试)
+        run: bash Tweak/build.sh
+
+      - name: Package
+        run: |
+          mkdir -p out
+          cp build/GeminiMathFix.dylib build/latinmodern-math.otf out/
+          (cd out && zip -qry ../GeminiMathFix.zip .)
+          ls -lh GeminiMathFix.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GeminiMathFix-dylib
+          path: |
+            build/GeminiMathFix.dylib
+            build/latinmodern-math.otf
+            GeminiMathFix.zip
+
+      - name: Publish to Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="tweak-${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" build/GeminiMathFix.dylib build/latinmodern-math.otf GeminiMathFix.zip \
+            --title "GeminiMathFix (build ${GITHUB_RUN_NUMBER})" \
+            --notes "dylib 注入版：把 GeminiMathFix.dylib 与 latinmodern-math.otf 放进 Gemini.app/Frameworks/，或用 tools/inject_ipa.py 直接生成 .tipa。commit ${GITHUB_SHA}"
+          echo "Release: https://github.com/${GITHUB_REPOSITORY}/releases/tag/${TAG}"

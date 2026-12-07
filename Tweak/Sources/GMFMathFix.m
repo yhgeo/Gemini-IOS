@@ -1,0 +1,457 @@
+//
+//  GMFMathFix.m
+//  GeminiMathFix
+//
+//  注入层主体：把 iosMath 的解析咽喉（MTMathListBuilder / MTMathUILabel）
+//  和文本层（UILabel / UITextView 的 attributedText）接管，
+//  用 GMFTexRepair 的四级阶梯把「解析失败 → 吐原始 TeX」这条路径掐掉。
+//
+//  为什么挂这三个点：
+//  1. +[MTMathListBuilder buildFromString:(error:)] —— iosMath 唯一入口，
+//     任何公式（行内 attachment / 显示块图片）最终都要过这里。
+//  2. -[MTMathUILabel setLatex:] —— Google 的 ROBIOSMathUILabelWrapper 走这里，
+//     提前修好，Google 自己的错误回调就不会被触发（避免它把源码塞回文本）。
+//  3. -[UILabel/UITextView setAttributedText:] —— 兜底：万一 Google 在解析前
+//     就放弃了（把 TeX 当普通文本），这里把残留的 TeX 抠出来重画成图片。
+//
+
+#import "GMFShared.h"
+#import "GMFTexRepair.h"
+
+#import <UIKit/UIKit.h>
+#import <CoreText/CoreText.h>
+#import <objc/runtime.h>
+
+#if __has_include(<math.h>)
+#include <math.h>
+#else
+extern double ceil(double);
+#endif
+#if __has_include(<stdlib.h>)
+#include <stdlib.h>
+#else
+extern void free(void *);
+extern void *malloc(unsigned long);
+#endif
+
+NSString *const GMFMarkerAttribute = @"io.github.geminiweb.gmf.processed";
+
+/* ------------------------------------------------------------------ */
+#pragma mark - 原始 IMP
+
+typedef id (*GMFBuildFn)(id, SEL, NSString *);
+typedef id (*GMFBuildErrFn)(id, SEL, NSString *, NSError **);
+typedef void (*GMFSetLatexFn)(id, SEL, NSString *);
+typedef UIFont *(*GMFFontFn)(id, SEL, NSString *, CGFloat);
+typedef void (*GMFSetAttrFn)(id, SEL, NSAttributedString *);
+
+static GMFBuildFn     gOrigBuild     = NULL;
+static GMFBuildErrFn  gOrigBuildErr  = NULL;
+static GMFSetLatexFn  gOrigSetLatex  = NULL;
+static GMFFontFn      gOrigFontName  = NULL;
+static GMFSetAttrFn   gOrigSetAttrLabel = NULL;
+static GMFSetAttrFn   gOrigSetAttrText  = NULL;
+
+static BOOL gHookBuilder = NO, gHookBuilderErr = NO, gHookLabel = NO;
+static BOOL gHookFont = NO, gHookAttrLabel = NO, gHookAttrText = NO;
+
+/* ------------------------------------------------------------------ */
+#pragma mark - 解析探针 + 重写缓存
+
+static BOOL GMFParseOK(NSString *tex) {
+    if (!tex.length) return NO;
+    if (!gOrigBuild) return NO;
+    Class builder = NSClassFromString(@"MTMathListBuilder");
+    if (!builder) return NO;
+    return gOrigBuild((id)builder, @selector(buildFromString:), tex) != nil;
+}
+
+static NSCache *GMFCache(void) {
+    static NSCache *c;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        c = [[NSCache alloc] init];
+        c.countLimit = 600;
+    });
+    return c;
+}
+
+/// 返回可解析的 TeX；原串就能解析时原样返回；全都救不回来返回 nil。
+/// outStage 回传生效的阶梯（-1 表示无需修复）。
+static NSString *GMFRepair(NSString *tex, int *outStage) {
+    if (outStage) *outStage = -1;
+    if (!tex.length) return nil;
+
+    id cached = [GMFCache() objectForKey:tex];
+    if (cached) {
+        if ([cached isKindOfClass:[NSNull class]]) return nil;
+        return (NSString *)cached;
+    }
+
+    if (GMFParseOK(tex)) {
+        [GMFCache() setObject:tex forKey:tex];
+        return tex;
+    }
+
+    for (int st = 0; st < GMF_STAGE_COUNT; st++) {
+        char *c = gmf_repair(tex.UTF8String, st);
+        if (!c) continue;
+        NSString *s = [NSString stringWithUTF8String:c];
+        free(c);
+        if (!s.length || [s isEqualToString:tex]) continue;
+        if (GMFParseOK(s)) {
+            [GMFCache() setObject:s forKey:tex];
+            if (outStage) *outStage = st;
+            return s;
+        }
+    }
+
+    [GMFCache() setObject:[NSNull null] forKey:tex];
+    return nil;
+}
+
+/* ------------------------------------------------------------------ */
+#pragma mark - Hook 1：MTMathListBuilder
+
+static id gmf_buildFromString(id self, SEL _cmd, NSString *str) {
+    id r = gOrigBuild ? gOrigBuild(self, _cmd, str) : nil;
+    if (r || !str.length) return r;
+
+    GMFBump(@"builder.fail");
+    int stage = -1;
+    NSString *fixed = GMFRepair(str, &stage);
+    if (fixed && ![fixed isEqualToString:str]) {
+        id r2 = gOrigBuild(self, _cmd, fixed);
+        if (r2) {
+            GMFBump(@"builder.repaired");
+            GMFLogEvent(@"repair", @"builder", str, fixed, stage);
+            return r2;
+        }
+    }
+    GMFLogEvent(@"fail", @"builder", str, nil, -1);
+    return r;
+}
+
+static id gmf_buildFromStringError(id self, SEL _cmd, NSString *str, NSError **err) {
+    id r = gOrigBuildErr ? gOrigBuildErr(self, _cmd, str, err) : nil;
+    if (r || !str.length) return r;
+
+    GMFBump(@"builder.fail");
+    int stage = -1;
+    NSString *fixed = GMFRepair(str, &stage);
+    if (fixed && ![fixed isEqualToString:str]) {
+        NSError *e2 = nil;
+        id r2 = gOrigBuildErr(self, _cmd, fixed, &e2);
+        if (r2) {
+            GMFBump(@"builder.repaired");
+            GMFLogEvent(@"repair", @"builderError", str, fixed, stage);
+            if (err) *err = nil;
+            return r2;
+        }
+    }
+    GMFLogEvent(@"fail", @"builderError", str, nil, -1);
+    return r;
+}
+
+/* ------------------------------------------------------------------ */
+#pragma mark - Hook 2：MTMathUILabel
+
+static void gmf_setLatex(id self, SEL _cmd, NSString *tex) {
+    int stage = -1;
+    NSString *fixed = GMFRepair(tex, &stage);
+    if (fixed && ![fixed isEqualToString:tex]) {
+        GMFBump(@"label.repaired");
+        GMFLogEvent(@"repair", @"label", tex, fixed, stage);
+        tex = fixed;
+    }
+    if (gOrigSetLatex) gOrigSetLatex(self, _cmd, tex);
+}
+
+/* ------------------------------------------------------------------ */
+#pragma mark - Hook 3：字体回退
+
+static UIFont *gmf_fontWithName(id self, SEL _cmd, NSString *name, CGFloat size) {
+    UIFont *f = gOrigFontName ? gOrigFontName(self, _cmd, name, size) : nil;
+    if (f) return f;
+
+    if (name.length && [[name lowercaseString] containsString:@"latinmodern"]) {
+        NSArray *alts = @[@"LatinModernMath-Regular", @"Latin Modern Math", @"LatinModernMath"];
+        for (NSString *alt in alts) {
+            UIFont *g = gOrigFontName(self, _cmd, alt, size);
+            if (g) { GMFBump(@"font.alias"); return g; }
+        }
+        GMFBump(@"font.miss");
+        GMFLogEvent(@"font", @"alias", name, nil, -1);
+    }
+    return nil;
+}
+
+/* ------------------------------------------------------------------ */
+#pragma mark - 渲染成图片
+
+@protocol GMFMathLabel <NSObject>
+- (void)setLatex:(NSString *)latex;
+- (CGSize)intrinsicContentSize;
+@end
+
+static UIImage *GMFImageForTeX(NSString *tex, CGFloat fontSize, UIColor *color,
+                               CGFloat maxWidth, BOOL display) {
+    Class labelCls = NSClassFromString(@"MTMathUILabel");
+    if (!labelCls) return nil;
+
+    UIView *label = nil;
+    @try {
+        label = [[labelCls alloc] initWithFrame:CGRectZero];
+        [label setValue:tex forKey:@"latex"];          /* 走 swizzle 后的 setLatex:，顺带再修一次 */
+    } @catch (NSException *e) {
+        GMFLogEvent(@"image", @"kvc.latex", tex, e.reason, -1);
+        return nil;
+    }
+    @try { [label setValue:@(fontSize) forKey:@"fontSize"]; } @catch (NSException *e) {}
+    @try { if (color) [label setValue:color forKey:@"textColor"]; } @catch (NSException *e) {}
+    @try { [label setValue:@(display ? 1 : 0) forKey:@"labelMode"]; } @catch (NSException *e) {}
+
+    CGSize size = [(id<GMFMathLabel>)label intrinsicContentSize];
+    if (size.width <= 1 || size.height <= 1) {
+        size = [label sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
+    }
+    if (size.width <= 1 || size.height <= 1) {
+        GMFBump(@"image.zero");
+        return nil;
+    }
+    if (size.width > 6000) size.width = 6000;
+    if (size.height > 6000) size.height = 6000;
+
+    label.frame = CGRectMake(0, 0, ceil(size.width), ceil(size.height));
+    [label setNeedsLayout];
+    [label layoutIfNeeded];
+
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.opaque = NO;
+    fmt.scale = [UIScreen mainScreen].scale;
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:label.bounds.size format:fmt];
+
+    UIImage *img = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [label.layer renderInContext:ctx.CGContext];
+    }];
+    if (!img) return nil;
+
+    if (maxWidth > 1 && img.size.width > maxWidth) {
+        CGFloat scale = maxWidth / img.size.width;
+        CGSize s = CGSizeMake(maxWidth, ceil(img.size.height * scale));
+        UIGraphicsImageRenderer *r2 = [[UIGraphicsImageRenderer alloc] initWithSize:s format:fmt];
+        img = [r2 imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            [img drawInRect:CGRectMake(0, 0, s.width, s.height)];
+        }];
+    }
+    return img;
+}
+
+static NSAttributedString *GMFAttachment(UIImage *img, UIFont *font) {
+    NSTextAttachment *att = [[NSTextAttachment alloc] init];
+    att.image = img;
+    CGFloat descender = font ? font.descender : -4.0;
+    att.bounds = CGRectMake(0, descender, img.size.width, img.size.height);
+    return [NSAttributedString attributedStringWithAttachment:att];
+}
+
+/* ------------------------------------------------------------------ */
+#pragma mark - Hook 4：文本层抢救
+
+static NSRegularExpression *gRxDD, *gRxBracket, *gRxDollar, *gRxEnv;
+
+static void GMFSalvagePrepare(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSError *e = nil;
+        gRxDD      = [NSRegularExpression regularExpressionWithPattern:@"\\$\\$([\\s\\S]+?)\\$\\$" options:0 error:&e];
+        gRxBracket = [NSRegularExpression regularExpressionWithPattern:@"\\\\\\[([\\s\\S]+?)\\\\\\]" options:0 error:&e];
+        gRxDollar  = [NSRegularExpression regularExpressionWithPattern:@"(?<![\\\\$])\\$([^$\\n]{2,400}?)\\$" options:0 error:&e];
+        gRxEnv     = [NSRegularExpression regularExpressionWithPattern:@"\\\\begin\\{(\\w+\\*?)\\}[\\s\\S]*?\\\\end\\{\\1\\}" options:0 error:&e];
+    });
+}
+
+static NSAttributedString *GMFSalvageText(NSAttributedString *attr, NSString *src) {
+    if (!attr || attr.length < 4) return nil;
+    if ([attr attribute:GMFMarkerAttribute atIndex:0 effectiveRange:NULL]) return nil;
+
+    NSString *plain = attr.string;
+    if (plain.length > 8000) return nil;
+    if ([plain rangeOfString:@"\\"].location == NSNotFound) return nil;
+
+    GMFSalvagePrepare();
+
+    NSMutableArray<NSValue *> *ranges = [NSMutableArray array];
+    void (^collect)(NSRegularExpression *) = ^(NSRegularExpression *rx) {
+        if (!rx) return;
+        [rx enumerateMatchesInString:plain options:0 range:NSMakeRange(0, plain.length)
+                          usingBlock:^(NSTextCheckingResult *m, NSMatchingFlags flags, BOOL *stop) {
+            if (m.range.length > 0) [ranges addObject:[NSValue valueWithRange:m.range]];
+        }];
+    };
+    collect(gRxDD);
+    collect(gRxBracket);
+    collect(gRxEnv);
+    if (ranges.count == 0) collect(gRxDollar);
+    if (ranges.count == 0 && [plain containsString:@"\\begin{"]) {
+        [ranges addObject:[NSValue valueWithRange:NSMakeRange(0, plain.length)]];
+    }
+    if (ranges.count == 0) return nil;
+
+    [ranges sortUsingComparator:^NSComparisonResult(NSValue *a, NSValue *b) {
+        NSUInteger la = a.rangeValue.location, lb = b.rangeValue.location;
+        if (la == lb) return NSOrderedSame;
+        return la > lb ? NSOrderedAscending : NSOrderedDescending;   /* 从后往前替换 */
+    }];
+
+    CGFloat maxWidth = [UIScreen mainScreen].bounds.size.width - 36.0;
+    NSMutableAttributedString *out = [attr mutableCopy];
+    NSUInteger replaced = 0;
+    NSUInteger prevLower = NSNotFound;
+
+    for (NSValue *v in ranges) {
+        NSRange r = v.rangeValue;
+        if (r.location == NSNotFound || NSMaxRange(r) > out.length) continue;
+        if (prevLower != NSNotFound && NSMaxRange(r) > prevLower) continue;  /* 重叠跳过 */
+
+        NSString *tex = [out.string substringWithRange:r];
+        if (tex.length < 3) continue;
+
+        int stage = -1;
+        NSString *fixed = GMFRepair(tex, &stage);
+        if (!fixed || !GMFParseOK(fixed)) continue;
+
+        UIFont *font = [out attribute:NSFontAttributeName atIndex:r.location effectiveRange:NULL];
+        UIColor *color = [out attribute:NSForegroundColorAttributeName atIndex:r.location effectiveRange:NULL];
+        BOOL display = (r.length > 40) || [tex containsString:@"\\begin{"];
+
+        UIImage *img = GMFImageForTeX(fixed, font ? font.pointSize : 17.0, color, maxWidth, display);
+        if (!img) continue;
+
+        NSAttributedString *rep = GMFAttachment(img, font);
+        [out replaceCharactersInRange:r withAttributedString:rep];
+        prevLower = r.location;
+        replaced++;
+        GMFLogEvent(@"salvage", src, tex, fixed, stage);
+    }
+
+    if (!replaced) return nil;
+    GMFBump(@"salvage.replaced");
+    [out addAttribute:GMFMarkerAttribute value:@1 range:NSMakeRange(0, out.length)];
+    return out;
+}
+
+static void gmf_setAttributedText_Label(id self, SEL _cmd, NSAttributedString *s) {
+    NSAttributedString *o = GMFSalvageText(s, @"UILabel");
+    if (gOrigSetAttrLabel) gOrigSetAttrLabel(self, _cmd, o ?: s);
+}
+
+static void gmf_setAttributedText_TextView(id self, SEL _cmd, NSAttributedString *s) {
+    NSAttributedString *o = GMFSalvageText(s, @"UITextView");
+    if (gOrigSetAttrText) gOrigSetAttrText(self, _cmd, o ?: s);
+}
+
+/* ------------------------------------------------------------------ */
+#pragma mark - 内置数学字体
+
+static void GMFRegisterBundledFont(void) {
+    NSString *base = [[NSBundle mainBundle] bundlePath];
+    NSArray *cands = @[
+        [base stringByAppendingPathComponent:@"Frameworks/latinmodern-math.otf"],
+        [base stringByAppendingPathComponent:@"latinmodern-math.otf"]
+    ];
+    for (NSString *p in cands) {
+        if (![[NSFileManager defaultManager] fileExistsAtPath:p]) continue;
+        CFURLRef url = (__bridge CFURLRef)[NSURL fileURLWithPath:p];
+        CFErrorRef err = NULL;
+        Boolean ok = CTFontManagerRegisterFontsForURL(url, kCTFontManagerScopeProcess, &err);
+        GMFBump(ok ? @"font.registered" : @"font.registerFailed");
+        if (err) CFRelease(err);
+        break;
+    }
+    UIFont *probe = [UIFont fontWithName:@"LatinModernMath-Regular" size:12];
+    GMFBump(probe ? @"font.available" : @"font.unavailable");
+}
+
+/* ------------------------------------------------------------------ */
+#pragma mark - 安装
+
+static void GMFSwizzleInstance(Class cls, SEL sel, IMP newImp, IMP *outOrig) {
+    if (!cls || !sel) return;
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return;
+    if (outOrig) *outOrig = method_getImplementation(m);
+    method_setImplementation(m, newImp);
+}
+
+static void GMFSwizzleClass(Class cls, SEL sel, IMP newImp, IMP *outOrig) {
+    if (!cls || !sel) return;
+    Method m = class_getClassMethod(cls, sel);
+    if (!m) return;
+    if (outOrig) *outOrig = method_getImplementation(m);
+    method_setImplementation(m, newImp);
+}
+
+static void GMFInstallHooks(void) {
+    /* 1) iosMath 解析入口 */
+    Class builder = NSClassFromString(@"MTMathListBuilder");
+    if (builder) {
+        GMFSwizzleClass(builder, @selector(buildFromString:), (IMP)gmf_buildFromString, (IMP *)&gOrigBuild);
+        gHookBuilder = (gOrigBuild != NULL);
+
+        SEL se = NSSelectorFromString(@"buildFromString:error:");
+        GMFSwizzleClass(builder, se, (IMP)gmf_buildFromStringError, (IMP *)&gOrigBuildErr);
+        gHookBuilderErr = (gOrigBuildErr != NULL);
+    }
+
+    /* 2) 标签入口 */
+    Class label = NSClassFromString(@"MTMathUILabel");
+    if (label) {
+        GMFSwizzleInstance(label, NSSelectorFromString(@"setLatex:"), (IMP)gmf_setLatex, (IMP *)&gOrigSetLatex);
+        gHookLabel = (gOrigSetLatex != NULL);
+    }
+
+    /* 3) 字体回退 */
+    GMFSwizzleClass([UIFont class], @selector(fontWithName:size:), (IMP)gmf_fontWithName, (IMP *)&gOrigFontName);
+    gHookFont = (gOrigFontName != NULL);
+
+    /* 4) 文本层兜底 */
+    GMFSwizzleInstance([UILabel class], @selector(setAttributedText:),
+                       (IMP)gmf_setAttributedText_Label, (IMP *)&gOrigSetAttrLabel);
+    gHookAttrLabel = (gOrigSetAttrLabel != NULL);
+
+    GMFSwizzleInstance([UITextView class], @selector(setAttributedText:),
+                       (IMP)gmf_setAttributedText_TextView, (IMP *)&gOrigSetAttrText);
+    gHookAttrText = (gOrigSetAttrText != NULL);
+
+    GMFLogEvent(@"boot", @"hooks", nil, nil, -1);
+}
+
+NSDictionary *GMFHookStatus(void) {
+    return @{
+        @"MTMathListBuilder.buildFromString:"      : @(gHookBuilder),
+        @"MTMathListBuilder.buildFromString:error:": @(gHookBuilderErr),
+        @"MTMathUILabel.setLatex:"                 : @(gHookLabel),
+        @"UIFont.fontWithName:size:"               : @(gHookFont),
+        @"UILabel.setAttributedText:"              : @(gHookAttrLabel),
+        @"UITextView.setAttributedText:"           : @(gHookAttrText),
+        @"class.MTMathListBuilder"                 : @(NSClassFromString(@"MTMathListBuilder") != nil),
+        @"class.MTMathUILabel"                     : @(NSClassFromString(@"MTMathUILabel") != nil),
+        @"class.ROBChatCellLatexView"              : @(NSClassFromString(@"ROBChatCellLatexView") != nil),
+        @"class.ROBParagraphParser"                : @(NSClassFromString(@"ROBParagraphParser") != nil),
+        @"class.ROBMathFontLoader"                 : @(NSClassFromString(@"ROBMathFontLoader") != nil),
+    };
+}
+
+__attribute__((constructor))
+static void GMFConstructor(void) {
+    @autoreleasepool {
+        GMFRegisterBundledFont();
+        GMFInstallHooks();
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        GMFInstallDiagnosticGestures();
+    });
+}
