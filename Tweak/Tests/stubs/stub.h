@@ -77,6 +77,22 @@ dispatch_queue_t dispatch_get_global_queue(long identifier, unsigned long flags)
 void dispatch_once(dispatch_once_t *predicate, void (^block)(void));
 
 typedef const void *CFTypeRef;
+typedef struct CGImage *CGImageRef;
+typedef struct CGColorSpace *CGColorSpaceRef;
+typedef struct CGContext *CGContextRef;
+typedef unsigned int CGBitmapInfo;
+enum { kCGImageAlphaPremultipliedLast = 8 };
+CGImageRef UIImageCGImage(id img);
+size_t CGImageGetWidth(CGImageRef img);
+size_t CGImageGetHeight(CGImageRef img);
+CGColorSpaceRef CGColorSpaceCreateDeviceRGB(void);
+void CGColorSpaceRelease(CGColorSpaceRef cs);
+CGContextRef CGBitmapContextCreate(void *data, size_t w, size_t h, size_t bits, size_t bytesPerRow,
+                                   CGColorSpaceRef cs, CGBitmapInfo info);
+void *CGBitmapContextGetData(CGContextRef ctx);
+void CGContextClearRect(CGContextRef ctx, CGRect r);
+void CGContextDrawImage(CGContextRef ctx, CGRect r, CGImageRef img);
+void CGContextRelease(CGContextRef ctx);
 typedef struct CGDataProvider *CGDataProviderRef;
 typedef struct CGFont *CGFontRef;
 CGDataProviderRef CGDataProviderCreateWithData(void *info, const void *data, size_t size, void (*release)(void *, const void *, size_t));
@@ -447,6 +463,7 @@ enum { UIAlertActionStyleDefault = 0, UIAlertActionStyleCancel = 1, UIAlertActio
 
 @interface UIImage : NSObject
 @property (readonly) CGSize size;
+@property (readonly) CGImageRef CGImage;
 - (void)drawInRect:(CGRect)r;
 @end
 

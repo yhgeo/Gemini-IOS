@@ -11,8 +11,8 @@
 #import <Foundation/Foundation.h>
 #include <stddef.h>
 
-#define GMF_VERSION "1.8.0"
-#define GMF_BUILD   "9"
+#define GMF_VERSION "1.9.0"
+#define GMF_BUILD   "10"
 
 /// 编译期内嵌的字体（tools/embed_font.py 生成）。weak：没生成也能编过。
 extern const unsigned char gmf_font_otf[] __attribute__((weak));

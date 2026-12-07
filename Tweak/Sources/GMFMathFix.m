@@ -33,6 +33,11 @@ extern double ceil(double);
 extern void free(void *);
 extern void *malloc(unsigned long);
 #endif
+#if __has_include(<string.h>)
+#include <string.h>
+#else
+extern char *strstr(const char *, const char *);
+#endif
 
 NSString *const GMFMarkerAttribute = @"io.github.geminiweb.gmf.processed";
 
@@ -99,6 +104,80 @@ static const char *kGMFProbeCmds[] = {
     NULL
 };
 
+/// 渲染后有没有实际像素 —— 解析成功不等于字形画得出来
+static BOOL GMFImageHasInk(UIImage *img) {
+    if (!img) return NO;
+    CGImageRef cg = img.CGImage;
+    if (!cg) return NO;
+    size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg);
+    if (w == 0 || h == 0) return NO;
+
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, cs,
+                                             (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return NO;
+
+    CGContextClearRect(ctx, CGRectMake(0, 0, w, h));
+    CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), cg);
+    unsigned char *data = (unsigned char *)CGBitmapContextGetData(ctx);
+    BOOL has = NO;
+    if (data) {
+        for (size_t i = 3; i < w * h * 4; i += 4) {
+            if (data[i] > 8) { has = YES; break; }
+        }
+    }
+    CGContextRelease(ctx);
+    return has;
+}
+
+/// 用 iosMath 真渲染一遍，检查 Unicode 字符是否出字形。
+/// 注意：不能直接 setValue:@"latex" —— 那会走 swizzle 的 setLatex: →
+/// GMFRepair → 本函数所在的 dispatch_once，同线程重入死锁。
+/// 所以这里用 builder 的原始 IMP 建 mathList，再直接塞给 label。
+static BOOL GMFMathGlyphVisible(NSString *tex) {
+    if (!gOrigBuild) return NO;
+    Class builderCls = NSClassFromString(@"MTMathListBuilder");
+    Class labelCls = NSClassFromString(@"MTMathUILabel");
+    if (!builderCls || !labelCls) return NO;
+
+    id list = nil;
+    UIView *label = nil;
+    @try {
+        list = gOrigBuild((id)builderCls, @selector(buildFromString:), tex);
+        if (!list) return NO;
+        label = [[labelCls alloc] initWithFrame:CGRectZero];
+        [label setValue:list forKey:@"mathList"];
+        [label setValue:@(24.0) forKey:@"fontSize"];
+    } @catch (NSException *e) {
+        return NO;
+    }
+
+    @try {
+        CGSize size = [label intrinsicContentSize];
+        if (size.width < 2 || size.height < 2) {
+            size = [label sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
+        }
+        if (size.width < 2 || size.height < 2) return NO;
+        if (size.width > 600 || size.height > 600) return NO;
+
+        label.frame = CGRectMake(0, 0, ceil(size.width), ceil(size.height));
+        [label layoutIfNeeded];
+
+        UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+        fmt.opaque = NO;
+        fmt.scale = 1.0;
+        UIGraphicsImageRenderer *r =
+            [[UIGraphicsImageRenderer alloc] initWithSize:label.bounds.size format:fmt];
+        UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            [label.layer renderInContext:ctx.CGContext];
+        }];
+        return GMFImageHasInk(img);
+    } @catch (NSException *e) {
+        return NO;
+    }
+}
+
 static void GMFProbeMathSupport(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -149,7 +228,8 @@ static void GMFProbeMathSupport(void) {
         NSMutableArray *badFeats = [NSMutableArray array];
         for (int i = 0; feats[i].key; i++) {
             NSString *tex = [NSString stringWithUTF8String:feats[i].tex];
-            BOOL ok = GMFParseOK(tex);
+            BOOL isUnicode = (strstr(feats[i].key, "unicode-") != NULL);
+            BOOL ok = isUnicode ? GMFMathGlyphVisible(tex) : GMFParseOK(tex);
             gmf_set_feature(feats[i].key, ok ? 1 : 0);
             if (!ok) [badFeats addObject:[NSString stringWithUTF8String:feats[i].key]];
         }
